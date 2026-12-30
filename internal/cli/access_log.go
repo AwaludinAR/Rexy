@@ -50,9 +50,13 @@ func (l *accessLog) write(a proxy.Access) {
 		formatDuration(a.Duration),
 		printable(outcome),
 	)
+	l.print(line)
+}
+
+func (l *accessLog) print(s string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	io.WriteString(l.w, line)
+	io.WriteString(l.w, s)
 }
 
 // note adds a line that is not about a request.
@@ -62,9 +66,7 @@ func (l *accessLog) note(message string, warning bool) {
 		style = l.client
 	}
 	line := fmt.Sprintf("%s  %s  %s\n", time.Now().Format(time.TimeOnly), style.Render("  -"), printable(message))
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	io.WriteString(l.w, line)
+	l.print(line)
 }
 
 func statusText(code int) string {

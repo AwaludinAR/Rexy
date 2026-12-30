@@ -20,6 +20,7 @@ curl -x socks5h://country-us:x@127.0.0.1:8080 https://example.com
 - Target by country, region, city or ASN, with sticky sessions
 - Built-in support for Shifter and Decodo
 - HTTP and SOCKS5 proxy lists with health checks and automatic failover
+- System proxy setup for macOS, Windows and GNOME
 - Optional traffic capture for debugging
 - Runs on macOS, Linux and Windows with no dependencies
 
@@ -123,6 +124,29 @@ once.
 > The operator of a public proxy can read and modify unencrypted traffic. Don't
 > send credentials over plain HTTP.
 
+### System proxy
+
+`rexy connect` points the computer's proxy settings at a provider and restores
+them when you press Ctrl+C:
+
+```sh
+rexy connect country-us
+```
+
+To use a Rexy that runs on another machine, pass its URL. This computer then
+needs no provider of its own:
+
+```sh
+rexy connect country-us --gateway https://proxy.example.com
+```
+
+Local networks are reached directly, and `--bypass` adds more hosts. If Rexy was
+killed before it could restore the settings, run `rexy disconnect`.
+
+> [!NOTE]
+> Only programs that follow the system proxy are affected. Many terminal programs
+> and games ignore it, and UDP is not proxied.
+
 ### Traffic capture
 
 ```sh
@@ -142,7 +166,7 @@ Run `rexy <command> --help` for all commands and flags.
 | Variable | Description | Default |
 | --- | --- | --- |
 | `REXY_HOME` | Data directory | `~/.rexy` |
-| `REXY_GATEWAY_PASSWORD` | Password clients must send | none |
+| `REXY_GATEWAY_PASSWORD` | Password clients must send, also used by `rexy connect --gateway` | none |
 | `REXY_PROVIDER_ADAPTER` | Adapter of the provider that `rexy serve` saves as `main` | none |
 | `REXY_PROVIDER_ACCOUNT` | Account of that provider | none |
 | `REXY_PROVIDER_PASSWORD` | Password of that provider, also used by `rexy provider add` | none |

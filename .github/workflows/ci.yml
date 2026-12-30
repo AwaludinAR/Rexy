@@ -23,6 +23,11 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
+      - name: Change the real system proxy
+        if: runner.os != 'Linux'
+        run: go test -v -run TestHost ./internal/sysproxy
+        env:
+          REXY_TEST_SYSTEM_PROXY: "1"
 
   lint:
     runs-on: ubuntu-latest

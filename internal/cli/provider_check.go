@@ -20,6 +20,8 @@ import (
 // localIdentity makes the test use the same label as a client on this machine.
 const localIdentity = "127.0.0.1"
 
+const defaultCheckTarget = "example.com:443"
+
 func newProviderTestCmd() *cobra.Command {
 	var target string
 	cmd := &cobra.Command{
@@ -49,7 +51,7 @@ sent to the target. If you give no name, rexy tests the default provider.`,
 			if err != nil {
 				return err
 			}
-			elapsed, err := checkProvider(ctx, st, p, target)
+			elapsed, err := checkProvider(ctx, st, p, grammar.Spec{}, target)
 			if err != nil {
 				return err
 			}
@@ -57,7 +59,7 @@ sent to the target. If you give no name, rexy tests the default provider.`,
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&target, "target", "example.com:443", "host:port to reach through the provider")
+	cmd.Flags().StringVar(&target, "target", defaultCheckTarget, "host:port to reach through the provider")
 	return cmd
 }
 
@@ -82,7 +84,7 @@ func namedOrDefaultProvider(ctx context.Context, st *store.Store, name string) (
 	return p, providerError(name, err)
 }
 
-func checkProvider(ctx context.Context, st *store.Store, p store.Provider, target string) (time.Duration, error) {
+func checkProvider(ctx context.Context, st *store.Store, p store.Provider, spec grammar.Spec, target string) (time.Duration, error) {
 	dialer, err := newDialer(st, p)
 	if err != nil {
 		return 0, err
@@ -96,7 +98,11 @@ func checkProvider(ctx context.Context, st *store.Store, p store.Provider, targe
 		return 0, err
 	}
 	started := time.Now()
-	conn, err := dialer.Dial(ctx, target, grammar.Spec{}, grammar.DeriveLabel(salt, localIdentity))
+	label := spec.Label
+	if label == "" {
+		label = grammar.DeriveLabel(salt, localIdentity)
+	}
+	conn, err := dialer.Dial(ctx, target, spec, label)
 	if errors.Is(err, upstream.ErrAuthRejected) {
 		return 0, fmt.Errorf("provider %q rejected the login; fix the account or password with: rexy provider add %s", p.Name, p.Name)
 	}

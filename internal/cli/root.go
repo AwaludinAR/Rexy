@@ -53,11 +53,12 @@ func NewRoot() *cobra.Command {
 		Use:   "rexy",
 		Short: "Self-hosted proxy router: one local endpoint for all your proxies",
 		Example: `  rexy provider add    # save a provider, step by step
-  rexy serve           # start the gateway`,
+  rexy serve           # start the gateway
+  rexy connect         # or point this computer's browsers at a provider`,
 		Version:       buildVersion(),
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	cmd.AddCommand(newServeCmd(), newProviderCmd(), newPoolCmd(), newFlowsCmd())
+	cmd.AddCommand(newServeCmd(), newConnectCmd(), newDisconnectCmd(), newProviderCmd(), newPoolCmd(), newFlowsCmd())
 	return cmd
 }
