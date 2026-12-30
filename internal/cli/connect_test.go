@@ -213,6 +213,23 @@ func TestConnectChangesNothingWhenItFails(t *testing.T) {
 	}
 }
 
+func TestConnectWithExitDNSNeedsAWorkingLookup(t *testing.T) {
+	testStore(t)
+	system := useFakeSystem(t)
+	mustRun(t, "added", "provider", "add", "main", "--endpoint", startUpstream(t, "200 OK"), "--account", "a", "--password", "b")
+
+	_, _, err := run(t, "", "connect", "--dns", "exit")
+	if err == nil || !strings.Contains(err.Error(), "does not work with --dns exit") {
+		t.Errorf("err = %v", err)
+	}
+	if _, _, err := run(t, "", "connect", "--dns", "other"); err == nil || !strings.Contains(err.Error(), "must be provider or exit") {
+		t.Errorf("err = %v", err)
+	}
+	if system.addr() != "original" {
+		t.Errorf("system proxy = %q, want the original", system.addr())
+	}
+}
+
 func TestParseGatewayPort(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://proxy.example.com":  "proxy.example.com:443",

@@ -32,6 +32,7 @@ func newConnectCmd() *cobra.Command {
 		password string
 		bypass   []string
 		quiet    bool
+		dns      *dnsMode
 	)
 	cmd := &cobra.Command{
 		Use:   "connect [username]",
@@ -50,10 +51,13 @@ helper that changes the proxy settings then runs as root.
 With --gateway, the traffic goes to a rexy that runs elsewhere, and this computer
 needs no provider of its own.
 
+` + dnsHelp + `
+
 If rexy could not put the old settings back, for example after a power cut, run
 rexy disconnect. On Linux, only the proxy in GNOME settings is supported.`,
 		Example: `  rexy connect country-us
   rexy connect country-us --gateway https://proxy.example.com
+  rexy connect country-us --dns exit
   rexy connect --bypass '*.example.com'`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -95,7 +99,7 @@ rexy disconnect. On Linux, only the proxy in GNOME settings is supported.`,
 				if password == "" {
 					password = os.Getenv(gatewayPasswordEnv)
 				}
-				if err := useGateway(ctx, &cfg, gateway, spec, password); err != nil {
+				if err := useGateway(ctx, &cfg, gateway, spec, password, dns); err != nil {
 					return err
 				}
 			} else {
@@ -104,7 +108,7 @@ rexy disconnect. On Linux, only the proxy in GNOME settings is supported.`,
 					return err
 				}
 				defer st.Close()
-				p, err := useProvider(ctx, &cfg, st, spec)
+				p, err := useProvider(ctx, &cfg, st, spec, dns)
 				if err != nil {
 					return err
 				}
@@ -156,6 +160,7 @@ rexy disconnect. On Linux, only the proxy in GNOME settings is supported.`,
 	cmd.Flags().StringVar(&gateway, "gateway", "", "URL of another rexy to connect through")
 	cmd.Flags().StringVar(&password, "password", "", "password of that gateway (or "+gatewayPasswordEnv+")")
 	cmd.Flags().StringSliceVar(&bypass, "bypass", nil, "hosts to reach directly, separated by commas")
+	dns = addDNSFlag(cmd)
 	cmd.Flags().BoolVar(&quiet, "quiet", false, "print only the connection state and warnings")
 	return cmd
 }
@@ -231,7 +236,7 @@ func waitForDisconnect(ctx context.Context, system *sysproxy.Manager, addr strin
 }
 
 // useProvider makes sure that the provider works before anything depends on it.
-func useProvider(ctx context.Context, cfg *proxy.Config, st *store.Store, spec grammar.Spec) (store.Provider, error) {
+func useProvider(ctx context.Context, cfg *proxy.Config, st *store.Store, spec grammar.Spec, dns *dnsMode) (store.Provider, error) {
 	p, err := namedOrDefaultProvider(ctx, st, spec.Provider)
 	if err != nil {
 		return p, err
@@ -250,6 +255,14 @@ func useProvider(ctx context.Context, cfg *proxy.Config, st *store.Store, spec g
 	if cfg.Salt, err = config.LoadOrCreateSalt(config.SaltPath(home)); err != nil {
 		return p, err
 	}
+	dialer = dns.wrap(dialer)
+	if *dns == dnsExit {
+		conn, err := dialer.Dial(ctx, defaultCheckTarget, spec, localLabel(spec, cfg.Salt))
+		if err != nil {
+			return p, fmt.Errorf("provider %q does not work with --dns exit: %s", p.Name, printable(describeError(err)))
+		}
+		conn.Close()
+	}
 	cfg.Spec = &spec
 	cfg.DefaultProvider = p.Name
 	cfg.Providers = map[string]proxy.Dialer{p.Name: dialer}
@@ -267,7 +280,7 @@ func (d gatewayDialer) Dial(ctx context.Context, target string, _ grammar.Spec, 
 	return d.endpoint.Dial(ctx, target, d.username)
 }
 
-func useGateway(ctx context.Context, cfg *proxy.Config, rawURL string, spec grammar.Spec, password string) error {
+func useGateway(ctx context.Context, cfg *proxy.Config, rawURL string, spec grammar.Spec, password string, dns *dnsMode) error {
 	endpoint, err := parseGateway(rawURL)
 	if err != nil {
 		return err
@@ -277,7 +290,7 @@ func useGateway(ctx context.Context, cfg *proxy.Config, rawURL string, spec gram
 		password = "x"
 	}
 	endpoint.Password = password
-	dialer := gatewayDialer{endpoint: endpoint, username: spec.String()}
+	dialer := dns.wrap(gatewayDialer{endpoint: endpoint, username: spec.String()})
 	conn, err := dialer.Dial(ctx, defaultCheckTarget, grammar.Spec{}, "")
 	if errors.Is(err, upstream.ErrAuthRejected) {
 		return fmt.Errorf("the gateway rejected the password; set %s or pass --password", gatewayPasswordEnv)

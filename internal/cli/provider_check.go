@@ -17,9 +17,6 @@ import (
 	"github.com/AwaludinAR/rexy/pkg/upstream"
 )
 
-// localIdentity makes the test use the same label as a client on this machine.
-const localIdentity = "127.0.0.1"
-
 const defaultCheckTarget = "example.com:443"
 
 func newProviderTestCmd() *cobra.Command {
@@ -84,6 +81,14 @@ func namedOrDefaultProvider(ctx context.Context, st *store.Store, name string) (
 	return p, providerError(name, err)
 }
 
+// localLabel is the label of a client on this machine.
+func localLabel(spec grammar.Spec, salt []byte) string {
+	if spec.Label != "" {
+		return spec.Label
+	}
+	return grammar.DeriveLabel(salt, "127.0.0.1")
+}
+
 func checkProvider(ctx context.Context, st *store.Store, p store.Provider, spec grammar.Spec, target string) (time.Duration, error) {
 	dialer, err := newDialer(st, p)
 	if err != nil {
@@ -98,11 +103,7 @@ func checkProvider(ctx context.Context, st *store.Store, p store.Provider, spec 
 		return 0, err
 	}
 	started := time.Now()
-	label := spec.Label
-	if label == "" {
-		label = grammar.DeriveLabel(salt, localIdentity)
-	}
-	conn, err := dialer.Dial(ctx, target, spec, label)
+	conn, err := dialer.Dial(ctx, target, spec, localLabel(spec, salt))
 	if errors.Is(err, upstream.ErrAuthRejected) {
 		return 0, fmt.Errorf("provider %q rejected the login; fix the account or password with: rexy provider add %s", p.Name, p.Name)
 	}

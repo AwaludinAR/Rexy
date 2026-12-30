@@ -143,11 +143,22 @@ rexy connect country-us --gateway https://proxy.example.com
 Local networks are reached directly, and `--bypass` adds more hosts. If macOS
 requires an administrator password, `sudo` asks for it.
 
+Sites can see where their name was looked up. If your provider does that far from
+the exit, let Rexy do it through the exit instead. The first visit to each site
+then takes longer:
+
+```sh
+rexy connect country-us --dns exit
+```
+
+`rexy serve` takes the same flag.
+
 If Rexy was killed before it could restore the settings, run `rexy disconnect`.
 
 > [!NOTE]
 > Only programs that follow the system proxy are affected. Many terminal programs
-> and games ignore it, and UDP is not proxied.
+> and games ignore it, and UDP is not proxied. WebRTC in a browser uses UDP, so a
+> site can still learn your real address from it.
 
 ### Traffic capture
 

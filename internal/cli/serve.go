@@ -28,6 +28,7 @@ func newServeCmd() *cobra.Command {
 		captureOn bool
 		quiet     bool
 		password  string
+		dns       *dnsMode
 	)
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -40,6 +41,8 @@ error if it failed. URL paths and queries are never logged.
 
 For static providers, rexy also fetches their sources again every 3 hours and
 keeps checking proxies in the background, so that about 50 live ones are ready.
+
+` + dnsHelp + `
 
 If ` + providerAdapterEnv + ` is set, rexy saves the provider "` + envProviderName + `" from the
 environment each time it starts, replacing its old values. The account, password
@@ -82,7 +85,7 @@ and ` + providerEndpointEnv + `.`,
 				if err != nil {
 					return err
 				}
-				dialers[p.Name] = d
+				dialers[p.Name] = dns.wrap(d)
 			}
 			saved, err := st.DefaultProvider(ctx)
 			if err != nil {
@@ -160,6 +163,7 @@ and ` + providerEndpointEnv + `.`,
 	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:8080", "listen address")
 	cmd.Flags().BoolVar(&captureOn, "capture", false, "save plain HTTP traffic and HTTPS connection details to the database")
 	cmd.Flags().StringVar(&password, "password", "", "password clients must send (or "+gatewayPasswordEnv+"; any password works if unset)")
+	dns = addDNSFlag(cmd)
 	cmd.Flags().BoolVar(&quiet, "quiet", false, "print only the listening line and warnings")
 	return cmd
 }
