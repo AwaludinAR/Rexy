@@ -27,8 +27,28 @@ curl -x socks5h://country-us:x@127.0.0.1:8080 https://example.com
 
 ## Installation
 
-Download a binary from the [releases page](https://github.com/AwaludinAR/rexy/releases),
-or install with Go:
+On macOS and Linux:
+
+```sh
+curl -fsSL https://github.com/AwaludinAR/Rexy/releases/latest/download/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/AwaludinAR/Rexy/releases/latest/download/install.ps1 | iex
+```
+
+The script checks the download against its checksum and puts `rexy` in
+`~/.local/bin`, in `/usr/local/bin` if you are root, or in
+`%LOCALAPPDATA%\Programs\rexy` on Windows. `REXY_INSTALL_DIR` picks another
+directory and `REXY_VERSION` another version.
+
+To update later, run `rexy update`. `rexy update --check` only looks for a newer
+version. Restart a running gateway afterwards.
+
+You can also download a binary from the
+[releases page](https://github.com/AwaludinAR/Rexy/releases), or install with Go:
 
 ```sh
 go install github.com/AwaludinAR/rexy/cmd/rexy@latest

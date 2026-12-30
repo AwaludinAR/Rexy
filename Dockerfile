@@ -14,7 +14,7 @@ RUN mkdir /out/data
 FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=build /out/rexy /usr/local/bin/rexy
 COPY --from=build --chown=nonroot:nonroot /out/data /data
-ENV REXY_HOME=/data
+ENV REXY_HOME=/data REXY_DISABLE_UPDATE=1
 EXPOSE 8080
 ENTRYPOINT ["rexy"]
 CMD ["serve", "--listen", "0.0.0.0:8080"]

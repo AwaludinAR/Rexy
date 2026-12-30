@@ -5,7 +5,9 @@ go 1.27.5
 require (
 	github.com/charmbracelet/huh v1.0.1
 	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/fynelabs/selfupdate v0.2.1
 	github.com/spf13/cobra v1.10.2
+	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
