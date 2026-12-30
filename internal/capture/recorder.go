@@ -25,6 +25,8 @@ const (
 type Recorder struct {
 	st *store.Store
 	ch chan store.Flow
+	// onError hears about the first of a run of failed writes.
+	onError func(error)
 
 	mu     sync.RWMutex
 	closed bool
@@ -34,8 +36,8 @@ type Recorder struct {
 	err     error
 }
 
-func NewRecorder(st *store.Store) *Recorder {
-	r := &Recorder{st: st, ch: make(chan store.Flow, queueSize)}
+func NewRecorder(st *store.Store, onError func(error)) *Recorder {
+	r := &Recorder{st: st, ch: make(chan store.Flow, queueSize), onError: onError}
 	r.wg.Add(1)
 	go r.loop()
 	return r
@@ -61,7 +63,7 @@ func (r *Recorder) enqueue(f store.Flow) {
 	}
 }
 
-// Dropped returns how many flows were lost to a full queue.
+// Dropped returns how many flows were lost to a full queue or a failed write.
 func (r *Recorder) Dropped() int64 { return r.dropped.Load() }
 
 // Close writes what is still queued and returns the first write error.
@@ -84,6 +86,7 @@ func (r *Recorder) loop() {
 	defer ticker.Stop()
 
 	batch := make([]store.Flow, 0, batchSize)
+	failing := false
 	flush := func() {
 		if len(batch) == 0 {
 			return
@@ -91,9 +94,16 @@ func (r *Recorder) loop() {
 		ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
 		err := r.st.InsertFlows(ctx, batch)
 		cancel()
-		if err != nil && r.err == nil {
-			r.err = err
+		if err != nil {
+			r.dropped.Add(int64(len(batch)))
+			if r.err == nil {
+				r.err = err
+			}
+			if !failing {
+				r.onError(err)
+			}
 		}
+		failing = err != nil
 		batch = batch[:0]
 	}
 	for {

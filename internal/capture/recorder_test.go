@@ -25,7 +25,7 @@ func openStore(t *testing.T) *store.Store {
 
 func TestRecorderWritesFlow(t *testing.T) {
 	st := openStore(t)
-	r := NewRecorder(st)
+	r := NewRecorder(st, func(err error) { t.Error(err) })
 	started := time.Now().Add(-2 * time.Second)
 	h := http.Header{"X-Test": []string{"1"}}
 	r.Plain(proxy.Exchange{
@@ -80,7 +80,7 @@ func TestRecorderWritesFlow(t *testing.T) {
 
 func TestRecorderTunnelFlow(t *testing.T) {
 	st := openStore(t)
-	r := NewRecorder(st)
+	r := NewRecorder(st, func(err error) { t.Error(err) })
 	started := time.Unix(1700000000, 0)
 	r.Tunnel(proxy.Tunnel{
 		StartedAt:  started,
@@ -121,7 +121,7 @@ func TestRecorderTunnelFlow(t *testing.T) {
 
 func TestRecorderCloseIsSafe(t *testing.T) {
 	st := openStore(t)
-	r := NewRecorder(st)
+	r := NewRecorder(st, func(err error) { t.Error(err) })
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -135,5 +135,29 @@ func TestRecorderCloseIsSafe(t *testing.T) {
 	}
 	if len(flows) != 0 {
 		t.Fatalf("got %d flows after close, want 0", len(flows))
+	}
+}
+
+func TestRecorderReportsFailedWrites(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "rexy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := make(chan error, 2)
+	r := NewRecorder(st, func(err error) { failed <- err })
+	st.Close()
+	for range 3 {
+		r.Tunnel(proxy.Tunnel{})
+	}
+	select {
+	case <-failed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failed write was not reported")
+	}
+	if err := r.Close(); err == nil {
+		t.Error("Close returned no error")
+	}
+	if r.Dropped() != 3 {
+		t.Errorf("Dropped = %d, want 3", r.Dropped())
 	}
 }

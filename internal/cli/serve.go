@@ -100,16 +100,18 @@ and ` + providerEndpointEnv + `.`,
 				return err
 			}
 
-			var observer proxy.Observer
-			var recorder *capture.Recorder
-			if captureOn {
-				recorder = capture.NewRecorder(st)
-				observer = recorder
-			}
 			if password == "" {
 				password = os.Getenv(gatewayPasswordEnv)
 			}
 			log := newAccessLog(cmd.ErrOrStderr())
+			var observer proxy.Observer
+			var recorder *capture.Recorder
+			if captureOn {
+				recorder = capture.NewRecorder(st, func(err error) {
+					log.note("can't save captured traffic: "+err.Error(), true)
+				})
+				observer = recorder
+			}
 			var onAccess func(proxy.Access)
 			if !quiet {
 				onAccess = log.write
@@ -146,7 +148,7 @@ and ` + providerEndpointEnv + `.`,
 					serveErr = cerr
 				}
 				if n := recorder.Dropped(); n > 0 {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d flows were not captured because rexy could not save them fast enough\n", n)
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d flows were not captured\n", n)
 				}
 			}
 			return serveErr
