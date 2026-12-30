@@ -139,6 +139,11 @@ func backupBeforeMigrateFS(db *sql.DB, path string, fsys fs.FS) error {
 		return nil
 	}
 	if err := os.Rename(tmp.Name(), backup); err != nil {
+		// Windows can refuse to replace the backup that another process has just
+		// made. That one is just as good.
+		if _, statErr := os.Stat(backup); statErr == nil {
+			return nil
+		}
 		return fmt.Errorf("store: backup before migrate: %w", err)
 	}
 	return nil
