@@ -87,6 +87,14 @@ func applyMigration(db *sql.DB, m migration) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Another process may have applied it while this one waited for the lock.
+	var current int
+	if err := tx.QueryRow("PRAGMA user_version").Scan(&current); err != nil {
+		return err
+	}
+	if current >= m.version {
+		return nil
+	}
 	if _, err := tx.Exec(m.sql); err != nil {
 		return err
 	}

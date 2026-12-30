@@ -12,10 +12,13 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var ErrNotFound = errors.New("store: not found")
+
+const busyTimeout = 5 * time.Second
 
 type Provider struct {
 	Name      string
@@ -39,6 +42,10 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := connect(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := backupBeforeMigrate(db, path); err != nil {
 		db.Close()
 		return nil, err
@@ -54,18 +61,35 @@ func Open(path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
+// connect retries by itself, because SQLite ignores the busy timeout while
+// another process turns on WAL in a new database.
+func connect(db *sql.DB) error {
+	for deadline := time.Now().Add(busyTimeout); ; time.Sleep(10 * time.Millisecond) {
+		err := db.Ping()
+		var busy *sqlite.Error
+		if !errors.As(err, &busy) || busy.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
+			return err
+		}
+	}
+}
+
 // dataSource expects an absolute path with forward slashes. A Windows drive
 // needs a slash in front, or SQLite reads "C:" as a host name.
 func dataSource(path string) string {
 	if !strings.HasPrefix(path, "/") {
 		path = "/" + path
 	}
-	q := url.Values{"_pragma": {
-		"busy_timeout(5000)",
-		"journal_mode(WAL)",
-		"synchronous(NORMAL)",
-		"foreign_keys(1)",
-	}}
+	q := url.Values{
+		"_pragma": {
+			fmt.Sprintf("busy_timeout(%d)", busyTimeout.Milliseconds()),
+			"journal_mode(WAL)",
+			"synchronous(NORMAL)",
+			"foreign_keys(1)",
+		},
+		// A transaction that reads before it writes fails at once, without the
+		// busy timeout, if another one wrote in between.
+		"_txlock": {"immediate"},
+	}
 	u := url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}
 	return u.String()
 }
@@ -95,12 +119,27 @@ func backupBeforeMigrateFS(db *sql.DB, path string, fsys fs.FS) error {
 	if _, err := os.Stat(backup); err == nil {
 		return nil
 	}
-	quoted := strings.ReplaceAll(backup, "'", "''")
+	// Another process may be doing the same, so each writes its own file first.
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(backup)+".*")
+	if err != nil {
+		return fmt.Errorf("store: backup before migrate: %w", err)
+	}
+	tmp.Close()
+	defer os.Remove(tmp.Name())
+	quoted := strings.ReplaceAll(tmp.Name(), "'", "''")
 	if _, err := db.Exec("VACUUM INTO '" + quoted + "'"); err != nil {
 		return fmt.Errorf("store: backup before migrate: %w", err)
 	}
-	if err := os.Chmod(backup, 0o600); err != nil {
-		return fmt.Errorf("store: backup permissions: %w", err)
+	var after int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&after); err != nil {
+		return err
+	}
+	if after != current {
+		// The other process has migrated, and made its backup before that.
+		return nil
+	}
+	if err := os.Rename(tmp.Name(), backup); err != nil {
+		return fmt.Errorf("store: backup before migrate: %w", err)
 	}
 	return nil
 }
