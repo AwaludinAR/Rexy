@@ -319,8 +319,16 @@ func TestCancelledDownloadStopsTheUpstream(t *testing.T) {
 	addr, entries := startAccessProxy(t, dialRaw(t, func(c net.Conn) {
 		http.ReadRequest(bufio.NewReader(c))
 		fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n", size)
-		n, _ := c.Write(make([]byte, size))
-		sent <- n
+		// Windows takes a single write of any size at once, so send small parts.
+		total, part := 0, make([]byte, 64<<10)
+		for total < size {
+			n, err := c.Write(part)
+			total += n
+			if err != nil {
+				break
+			}
+		}
+		sent <- total
 	}))
 	conn := connectClient(t, addr)
 	io.WriteString(conn, requestHead("GET http://h/ HTTP/1.1"))
