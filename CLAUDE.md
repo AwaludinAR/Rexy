@@ -82,7 +82,7 @@ Don't:
 
 ## Commits
 
-Use Conventional Commits: `type(scope): title`, with an optional body after a blank line. release-please reads them to choose the next version and write `CHANGELOG.md`, so the type matters.
+Use Conventional Commits: `type(scope): title`, with an optional body after a blank line. GoReleaser groups the release notes by type, so the type matters.
 
 - The type is one of `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `style`, `build`, `ci`, `chore` or `revert`. Mark a breaking change with `!`, as in `feat(grammar)!: rename the sid token`.
 - The scope is the package you changed, or several separated by commas: `feat(cli)`, `fix(store, proxy)`. Leave it out for changes outside any package, as in `ci: cache go modules`.

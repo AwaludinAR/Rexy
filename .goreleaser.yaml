@@ -24,8 +24,22 @@ archives:
 checksum:
   name_template: checksums.txt
 
-# The release notes come from release-please.
 changelog:
-  disable: true
+  sort: asc
+  filters:
+    exclude:
+      - "^(build|chore|ci|docs|style|test)(\\(.+\\))?:"
+  groups:
+    - title: Features
+      regexp: '^feat(\(.+\))?!?:'
+      order: 0
+    - title: Fixes
+      regexp: '^fix(\(.+\))?!?:'
+      order: 1
+    - title: Other changes
+      order: 2
+
+# Lets a failed job run again on the same tag.
 release:
-  mode: keep-existing
+  use_existing_draft: true
+  replace_existing_artifacts: true
