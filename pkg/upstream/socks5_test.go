@@ -120,3 +120,24 @@ func TestDialTargetRefused(t *testing.T) {
 		t.Errorf("closed port: err = %v, want another error", err)
 	}
 }
+
+func TestDialPassesOnHalfClose(t *testing.T) {
+	socks, _ := fakeSOCKS5(t, false, 0)
+	http, closeFn := fakeGateway(t, "200 Connection Established", nil)
+	defer closeFn()
+	for _, g := range []*Endpoint{{Protocol: SOCKS5, Addr: socks}, {Addr: http}} {
+		conn, err := g.Dial(context.Background(), "example.com:443", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		hc, ok := conn.(interface{ CloseWrite() error })
+		if !ok {
+			t.Errorf("%T has no CloseWrite", conn)
+			continue
+		}
+		if err := hc.CloseWrite(); err != nil {
+			t.Errorf("%T: %v", conn, err)
+		}
+	}
+}

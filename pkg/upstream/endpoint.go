@@ -57,6 +57,14 @@ type bufferedConn struct {
 
 func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
 
+// CloseWrite passes on a half-close, which embedding net.Conn would hide.
+func (c *bufferedConn) CloseWrite() error {
+	if hc, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return hc.CloseWrite()
+	}
+	return nil
+}
+
 // Dial logs in to the proxy as username and opens a tunnel to target. With no
 // username and no password it connects without a login.
 func (g *Endpoint) Dial(ctx context.Context, target, username string) (net.Conn, error) {
