@@ -139,6 +139,36 @@ func TestService(t *testing.T) {
 		}
 	}
 
+	for _, step := range []struct {
+		flag   string
+		days   days
+		status string
+	}{
+		{"--capture", 7, "kept for 7 days"},
+		{"--capture=30d", 30, "kept for 30 days"},
+		{"--dns=exit", 30, "kept for 30 days"},
+		{"--capture=off", 0, "capture:   off"},
+	} {
+		_, note, err := run(t, "", "service", "install", step.flag)
+		if s, _ := loadServiceSettings(f.home); err != nil || s.CaptureDays != step.days {
+			t.Errorf("install %s = %d days, %v", step.flag, s.CaptureDays, err)
+		}
+		if strings.Contains(note, "rexy flows clear") != (step.days == 0) {
+			t.Errorf("install %s printed %q", step.flag, note)
+		}
+		mustRun(t, step.status, "service", "status")
+	}
+	for want, args := range map[string][]string{
+		"--capture=30d":   {"--capture", "30d"},
+		"number of days":  {"--capture=12h"},
+		"such as 7d, or":  {"--capture=0d"},
+		"unknown command": {"30d"},
+	} {
+		if _, _, err := run(t, "", append([]string{"service", "install"}, args...)...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("install %v: %v, want %q", args, err, want)
+		}
+	}
+
 	mustRun(t, "restarted", "service", "restart")
 	if restarted, err := restartRunningService(t.Context()); !restarted || err != nil || f.restarts != 2 {
 		t.Errorf("restart after an update = %v, %v (%d restarts)", restarted, err, f.restarts)

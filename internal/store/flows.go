@@ -223,6 +223,20 @@ func (s *Store) DeleteFlows(ctx context.Context, filter FlowFilter) (int64, erro
 	return res.RowsAffected()
 }
 
+// DeleteFlowsBefore works in small steps, so that others can write in between.
+func (s *Store) DeleteFlowsBefore(ctx context.Context, t time.Time) error {
+	const step = 100
+	for {
+		res, err := s.db.ExecContext(ctx, "DELETE FROM flows WHERE id IN (SELECT id FROM flows WHERE started_at < ? LIMIT ?)", t.UnixMilli(), step)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n < step {
+			return err
+		}
+	}
+}
+
 // Compact shrinks the database file, which deleting rows does not do. It fails
 // if another process keeps the database busy.
 func (s *Store) Compact(ctx context.Context) error {

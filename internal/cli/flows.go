@@ -181,7 +181,7 @@ deleted. Your providers are not affected.`,
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "%s deleted\n", flowCount(deleted))
 			if err := st.Compact(ctx); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "the database file did not shrink (%v); stop rexy serve and clear again\n", err)
+				fmt.Fprintf(cmd.ErrOrStderr(), "the database file did not shrink (%v); stop the gateway and clear again\n", err)
 			}
 			return nil
 		},
@@ -217,16 +217,29 @@ func confirmClear(n int64) error {
 // parseAge adds whole days to what time.ParseDuration accepts.
 func parseAge(s string) (time.Duration, error) {
 	age, err := time.ParseDuration(s)
-	if days, ok := strings.CutSuffix(s, "d"); ok {
-		var n uint64
-		n, err = strconv.ParseUint(days, 10, 16)
-		age = time.Duration(n) * 24 * time.Hour
+	if strings.HasSuffix(s, "d") {
+		var n days
+		n, err = parseDays(s)
+		age = n.duration()
 	}
 	if err != nil || age <= 0 {
 		return 0, fmt.Errorf("invalid --older-than %q: use a value such as 12h or 7d", s)
 	}
 	return age, nil
 }
+
+type days uint16
+
+func parseDays(s string) (days, error) {
+	digits, ok := strings.CutSuffix(s, "d")
+	n, err := strconv.ParseUint(digits, 10, 16)
+	if !ok || err != nil || n == 0 {
+		return 0, errors.New("use a number of days, such as 7d")
+	}
+	return days(n), nil
+}
+
+func (d days) duration() time.Duration { return time.Duration(d) * 24 * time.Hour }
 
 func databaseSize(path string) int64 {
 	var total int64

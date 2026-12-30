@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -32,7 +33,9 @@ type serveOptions struct {
 	password string
 	dns      dnsMode
 	capture  bool
-	quiet    bool
+	// captureFor is how long captured flows are kept, or 0 to keep them all.
+	captureFor time.Duration
+	quiet      bool
 }
 
 func newServeCmd() *cobra.Command {
@@ -166,7 +169,17 @@ func serve(cmd *cobra.Command, opts serveOptions) error {
 			log.note(message, warning)
 		}
 	})
+	var expiry sync.WaitGroup
+	if opts.capture && opts.captureFor > 0 {
+		expiry.Go(func() {
+			capture.Expire(ctx, st, opts.captureFor, func(err error) {
+				log.note("can't delete old captured traffic: "+err.Error(), true)
+			})
+		})
+	}
 	serveErr := srv.Serve(ctx, ln)
+	stop()
+	expiry.Wait()
 	stopKeepers()
 	if recorder != nil {
 		if cerr := recorder.Close(); cerr != nil && serveErr == nil {

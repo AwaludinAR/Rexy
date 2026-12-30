@@ -292,6 +292,9 @@ rexy flows show 42
 rexy flows clear --older-than 7d
 ```
 
+`rexy service install --capture` does the same in the background, and deletes what
+is older than 7 days. `--capture=30d` keeps it longer, and `--capture=off` stops it.
+
 Plain HTTP is recorded in full, unless the client uses SOCKS5. HTTPS is not
 decrypted; only connection metadata is recorded.
 

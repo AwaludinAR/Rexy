@@ -32,6 +32,36 @@ type serviceSettings struct {
 	Listen   string  `json:"listen"`
 	DNS      dnsMode `json:"dns"`
 	Password string  `json:"password,omitempty"`
+	// CaptureDays is how long captured traffic is kept, or 0 without capture.
+	CaptureDays days `json:"capture_days,omitempty"`
+}
+
+const (
+	captureOff     = "off"
+	captureDefault = "7d"
+)
+
+// captureFlag needs an end, since nobody watches the database of a service grow.
+type captureFlag struct{ days days }
+
+func (f *captureFlag) Type() string { return "days" }
+
+func (f *captureFlag) String() string {
+	if f.days == 0 {
+		return captureOff
+	}
+	return fmt.Sprintf("%dd", f.days)
+}
+
+func (f *captureFlag) Set(s string) (err error) {
+	if s == captureOff {
+		f.days = 0
+		return nil
+	}
+	if f.days, err = parseDays(s); err != nil {
+		return fmt.Errorf("%w, or %s", err, captureOff)
+	}
+	return nil
 }
 
 func newServiceCmd() *cobra.Command {
@@ -44,6 +74,7 @@ func newServiceInstallCmd() *cobra.Command {
 		listen   string
 		password string
 		dns      *dnsMode
+		capture  captureFlag
 	)
 	cmd := &cobra.Command{
 		Use:   "install",
@@ -54,10 +85,22 @@ systemd, and on macOS.
 On Linux it starts at boot and keeps running after you log out. On macOS it starts
 when you log in.
 
+With --capture it saves plain HTTP traffic and HTTPS connection details, and
+deletes what is older than 7 days, or than the days you give. That includes what
+"rexy serve --capture" saved.
+
 Run it again to change the settings. Those you leave out stay as they are.`,
 		Example: `  rexy service install
-  rexy service install --listen 0.0.0.0:8080 --dns exit`,
-		Args: cobra.NoArgs,
+  rexy service install --listen 0.0.0.0:8080 --dns exit
+  rexy service install --capture=30d
+  rexy service install --capture=off`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			// A flag with an optional value can't take it after a space.
+			if len(args) == 1 && cmd.Flags().Changed("capture") && new(captureFlag).Set(args[0]) == nil {
+				return fmt.Errorf("write it with an equals sign: --capture=%s", args[0])
+			}
+			return cobra.NoArgs(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			home, svc, err := findService()
@@ -98,6 +141,10 @@ Run it again to change the settings. Those you leave out stay as they are.`,
 				settings.Password = env
 			}
 
+			if cmd.Flags().Changed("capture") {
+				settings.CaptureDays = capture.days
+			}
+
 			state, err := svc.State(ctx)
 			if err != nil {
 				return err
@@ -128,6 +175,9 @@ Run it again to change the settings. Those you leave out stay as they are.`,
 			if addr, err := net.ResolveTCPAddr("tcp", settings.Listen); err == nil && settings.Password == "" && !addr.IP.IsLoopback() {
 				fmt.Fprintf(cmd.ErrOrStderr(), "note: other devices can use this gateway; set %s and install again to require a password\n", gatewayPasswordEnv)
 			}
+			if old.CaptureDays > 0 && settings.CaptureDays == 0 {
+				fmt.Fprintln(cmd.ErrOrStderr(), "note: captured traffic stays until you run: rexy flows clear")
+			}
 			fmt.Fprintln(cmd.ErrOrStderr(), "after you change providers, run: rexy service restart")
 			return nil
 		},
@@ -135,6 +185,8 @@ Run it again to change the settings. Those you leave out stay as they are.`,
 	cmd.Flags().StringVar(&listen, "listen", defaultListen, "listen address")
 	cmd.Flags().StringVar(&password, "password", "", "password clients must send; other users can see it while this runs, so prefer "+gatewayPasswordEnv)
 	dns = addDNSFlag(cmd)
+	cmd.Flags().Var(&capture, "capture", "save traffic to the database and delete it after this many days")
+	cmd.Flags().Lookup("capture").NoOptDefVal = captureDefault
 	return cmd
 }
 
@@ -165,7 +217,11 @@ func newServiceStatusCmd() *cobra.Command {
 			if settings.Password != "" {
 				password = "set"
 			}
-			fmt.Fprintf(out, "address:   %s\npassword:  %s\ndns:       %s\nlog:       %s\n", settings.Listen, password, settings.DNS, svc.LogCommand())
+			capture := captureOff
+			if settings.CaptureDays > 0 {
+				capture = fmt.Sprintf("kept for %d days, %s database", settings.CaptureDays, formatBytes(databaseSize(config.DBPath(home))))
+			}
+			fmt.Fprintf(out, "address:   %s\npassword:  %s\ndns:       %s\ncapture:   %s\nlog:       %s\n", settings.Listen, password, settings.DNS, capture, svc.LogCommand())
 			return nil
 		},
 	}
@@ -231,10 +287,12 @@ func newServiceRunCmd() *cobra.Command {
 				return err
 			}
 			return serve(cmd, serveOptions{
-				listen:   settings.Listen,
-				password: settings.Password,
-				dns:      settings.DNS,
-				quiet:    !svc.LimitsLog(),
+				listen:     settings.Listen,
+				password:   settings.Password,
+				dns:        settings.DNS,
+				capture:    settings.CaptureDays > 0,
+				captureFor: settings.CaptureDays.duration(),
+				quiet:      !svc.LimitsLog(),
 			})
 		},
 	}
