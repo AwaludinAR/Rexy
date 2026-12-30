@@ -193,9 +193,10 @@ For another session, copy the link and change `shop1` in it. The link does not
 contain the gateway password and gives no access to the proxy, but anyone who has
 it can rotate all sessions.
 
-Both commands need a running gateway, `http://127.0.0.1:8080` by default. Rotating
-closes the session's open connections. With a small proxy list, the new exit can
-be the same one again.
+Both commands need a running gateway. Without `--gateway` they use the one of
+`rexy service` with its password, or else `http://127.0.0.1:8080`. Rotating closes
+the session's open connections. With a small proxy list, the new exit can be the
+same one again.
 
 #### Donut Browser
 

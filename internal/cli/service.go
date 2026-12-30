@@ -272,6 +272,12 @@ func restartService(ctx context.Context, home string, svc service.Service) error
 	if err != nil {
 		return err
 	}
+	// Otherwise the program that has the address would answer for the service.
+	if state != service.Running {
+		if err := checkListen(settings.Listen, 0); err != nil {
+			return fmt.Errorf("can't listen on %s: %s", settings.Listen, describeError(err))
+		}
+	}
 	if err := svc.Restart(ctx); err != nil {
 		return err
 	}
@@ -320,6 +326,20 @@ func checkListen(listen string, ownPort int) error {
 		return err
 	}
 	return ln.Close()
+}
+
+func serviceListensOn(listen string) bool {
+	home, err := config.Home()
+	if err != nil {
+		return false
+	}
+	settings, err := loadServiceSettings(home)
+	if err != nil {
+		return false
+	}
+	_, port, _ := net.SplitHostPort(listen)
+	_, servicePort, _ := net.SplitHostPort(settings.Listen)
+	return port == servicePort
 }
 
 // installedSettings is for a service that exists, so its settings must too.

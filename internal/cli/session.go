@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -12,13 +14,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/AwaludinAR/rexy/internal/config"
 	"github.com/AwaludinAR/rexy/internal/proxy"
 	"github.com/AwaludinAR/rexy/pkg/adapter/rexy"
 	"github.com/AwaludinAR/rexy/pkg/grammar"
 )
 
 const (
-	defaultGateway     = "http://127.0.0.1:8080"
+	defaultGateway     = "http://" + defaultListen
 	gatewayTimeout     = 30 * time.Second
 	maxGatewayResponse = 4 << 10
 )
@@ -96,8 +99,43 @@ type gatewayFlags struct {
 }
 
 func (g *gatewayFlags) add(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&g.url, "gateway", defaultGateway, "URL of the gateway")
-	cmd.Flags().StringVar(&g.password, "password", "", "password of the gateway (or "+gatewayPasswordEnv+")")
+	cmd.Flags().StringVar(&g.url, "gateway", "", "URL of the gateway (default the one of rexy service, or "+defaultGateway+")")
+	cmd.Flags().StringVar(&g.password, "password", "", "password of the gateway (or "+gatewayPasswordEnv+"; known for rexy service)")
+	cmd.PreRunE = func(*cobra.Command, []string) error { return g.fill() }
+}
+
+// fill finds what the flags leave out. The password of the service only goes to
+// the service.
+func (g *gatewayFlags) fill() error {
+	if g.password == "" {
+		g.password = os.Getenv(gatewayPasswordEnv)
+	}
+	home, err := config.Home()
+	if err != nil {
+		return err
+	}
+	settings, err := loadServiceSettings(home)
+	if errors.Is(err, fs.ErrNotExist) {
+		if g.url == "" {
+			g.url = defaultGateway
+		}
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	addr, err := net.ResolveTCPAddr("tcp", settings.Listen)
+	if err != nil {
+		return err
+	}
+	serviceURL := "http://" + clientAddr(addr)
+	if g.url == "" {
+		g.url = serviceURL
+	}
+	if g.password == "" && strings.TrimSuffix(g.url, "/") == serviceURL {
+		g.password = settings.Password
+	}
+	return nil
 }
 
 func (g *gatewayFlags) sessionLink(ctx context.Context, username string) (string, error) {
@@ -111,9 +149,6 @@ func (g *gatewayFlags) sessionLink(ctx context.Context, username string) (string
 	}
 	if _, err := rexy.ParseEndpoint(g.url); err != nil {
 		return "", fmt.Errorf("invalid --gateway: %w", err)
-	}
-	if g.password == "" {
-		g.password = os.Getenv(gatewayPasswordEnv)
 	}
 	link, err := g.askSessionLink(ctx, spec)
 	if errors.Is(err, errGatewayPassword) && g.password == "" && isTerminal() {

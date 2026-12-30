@@ -144,6 +144,16 @@ func TestService(t *testing.T) {
 		t.Errorf("restart after an update = %v, %v (%d restarts)", restarted, err, f.restarts)
 	}
 
+	f.state = service.Stopped
+	if _, _, err := run(t, "", "service", "restart"); err == nil || !strings.Contains(err.Error(), "can't listen") {
+		t.Errorf("restart while another program has the address: %v", err)
+	}
+	f.state = service.Running
+	// Windows has no service, and another error for an address in use.
+	if _, _, err := run(t, "", "serve", "--listen", addr); runtime.GOOS != "windows" && (err == nil || !strings.Contains(err.Error(), "rexy service")) {
+		t.Errorf("serve on the address of the service: %v", err)
+	}
+
 	home := f.home
 	t.Setenv("REXY_HOME", t.TempDir())
 	for _, command := range []string{"status", "restart"} {
@@ -162,5 +172,36 @@ func TestService(t *testing.T) {
 	}
 	if restarted, err := restartRunningService(t.Context()); restarted || err != nil {
 		t.Errorf("restart without a service = %v, %v", restarted, err)
+	}
+}
+
+func TestSessionFindsTheService(t *testing.T) {
+	testStore(t)
+	t.Setenv(gatewayPasswordEnv, "")
+	home := os.Getenv("REXY_HOME")
+	for name, tt := range map[string]struct {
+		settings      *serviceSettings
+		flags, env    string
+		url, password string
+	}{
+		"no service":            {url: defaultGateway},
+		"service":               {settings: &serviceSettings{Listen: "0.0.0.0:9000", Password: "pw"}, url: "http://127.0.0.1:9000", password: "pw"},
+		"service by its URL":    {settings: &serviceSettings{Listen: "127.0.0.1:9000", Password: "pw"}, flags: "http://127.0.0.1:9000/", url: "http://127.0.0.1:9000/", password: "pw"},
+		"another gateway":       {settings: &serviceSettings{Listen: "127.0.0.1:9000", Password: "pw"}, flags: "http://127.0.0.1:9001", url: "http://127.0.0.1:9001"},
+		"password from outside": {settings: &serviceSettings{Listen: "127.0.0.1:9000", Password: "pw"}, env: "other", url: "http://127.0.0.1:9000", password: "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(gatewayPasswordEnv, tt.env)
+			os.Remove(config.ServicePath(home))
+			if tt.settings != nil {
+				if err := saveServiceSettings(home, *tt.settings); err != nil {
+					t.Fatal(err)
+				}
+			}
+			g := gatewayFlags{url: tt.flags}
+			if err := g.fill(); err != nil || g.url != tt.url || g.password != tt.password {
+				t.Errorf("got %q with password %q, %v", g.url, g.password, err)
+			}
+		})
 	}
 }

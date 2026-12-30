@@ -66,7 +66,11 @@ and ` + providerEndpointEnv + `.`,
 			if opts.password == "" {
 				opts.password = os.Getenv(gatewayPasswordEnv)
 			}
-			return serve(cmd, opts)
+			err := serve(cmd, opts)
+			if errors.Is(err, syscall.EADDRINUSE) && serviceListensOn(opts.listen) {
+				return fmt.Errorf("%w; rexy service already runs the gateway there", err)
+			}
+			return err
 		},
 	}
 	cmd.Flags().StringVar(&opts.listen, "listen", defaultListen, "listen address")
