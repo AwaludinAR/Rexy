@@ -36,17 +36,23 @@ func saveEnvProvider(ctx context.Context, st *store.Store) (string, error) {
 	if _, err := findAdapter(in.Adapter); err != nil {
 		return "", fmt.Errorf("%s: %w", providerAdapterEnv, err)
 	}
-	if !in.pooled() {
-		var missing []string
+	var missing []string
+	switch {
+	case in.pooled():
+	case in.remote():
+		if strings.TrimSpace(in.Endpoint) == "" {
+			missing = append(missing, providerEndpointEnv)
+		}
+	default:
 		if strings.TrimSpace(in.Account) == "" {
 			missing = append(missing, providerAccountEnv)
 		}
 		if in.Password == "" {
 			missing = append(missing, providerPasswordEnv)
 		}
-		if len(missing) > 0 {
-			return "", fmt.Errorf("%s also needs %s", providerAdapterEnv, strings.Join(missing, " and "))
-		}
+	}
+	if len(missing) > 0 {
+		return "", fmt.Errorf("%s also needs %s", providerAdapterEnv, strings.Join(missing, " and "))
 	}
 	if err := normalizeProviderInput(&in); err != nil {
 		return "", fmt.Errorf("provider from the environment: %w", err)

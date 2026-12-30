@@ -45,6 +45,7 @@ const (
 	halfOpenTimeout   = 5 * time.Minute
 	maxHeaderBytes    = 1 << 20
 	acceptWarnEvery   = time.Minute
+	maxHops           = 8
 )
 
 type Server struct {
@@ -247,6 +248,11 @@ func (s *Server) handleConnect(ctx context.Context, client net.Conn, req *http.R
 	access.Provider = providerName
 	if err != nil {
 		fail(err)
+		return
+	}
+	ctx, hops := upstream.WithHops(ctx, req.Header)
+	if hops > maxHops {
+		fail(&statusError{code: http.StatusLoopDetected, msg: "passed too many rexys; one of them may point back at another"})
 		return
 	}
 	target, err := connectTarget(req)

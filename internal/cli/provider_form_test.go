@@ -52,6 +52,12 @@ func TestProviderInputRejects(t *testing.T) {
 		"bad endpoint":     {Name: "main", Endpoint: "no-port", Account: "acme", Password: "pw"},
 		"missing account":  {Name: "main", Endpoint: "h:1", Account: " ", Password: "pw"},
 		"missing password": {Name: "main", Endpoint: "h:1", Account: "acme"},
+		"url endpoint":     {Name: "main", Endpoint: "https://proxy.example.com", Account: "acme", Password: "pw"},
+		"no endpoint host": {Name: "main", Endpoint: ":443", Account: "acme", Password: "pw"},
+		"bad port":         {Name: "main", Endpoint: "h:https", Account: "acme", Password: "pw"},
+		"rexy no url":      {Name: "main", Adapter: "rexy", Endpoint: "proxy.example.com:443"},
+		"rexy no endpoint": {Name: "main", Adapter: "rexy"},
+		"rexy bad account": {Name: "main", Adapter: "rexy", Endpoint: "https://proxy.example.com", Account: "a-b"},
 	}
 	for name, in := range cases {
 		if err := normalizeProviderInput(&in); err == nil {

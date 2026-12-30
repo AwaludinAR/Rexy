@@ -34,6 +34,9 @@ type Endpoint struct {
 	Protocol string
 	Addr     string
 	Password string
+	// CountHops tells the proxy how many rexys came before it. Only another rexy
+	// understands that.
+	CountHops bool
 
 	DialTimeout     time.Duration
 	ResponseTimeout time.Duration
@@ -101,7 +104,7 @@ func (g *Endpoint) dialHTTP(ctx context.Context, target, username string) (net.C
 	}
 	conn.SetDeadline(time.Now().Add(g.responseTimeout()))
 	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
-	r, err := g.connect(conn, target, username)
+	r, err := g.connect(ctx, conn, target, username)
 	if !stop() && err == nil {
 		err = ctx.Err()
 	}
@@ -114,11 +117,14 @@ func (g *Endpoint) dialHTTP(ctx context.Context, target, username string) (net.C
 }
 
 // connect returns the reader it used, which may already hold tunnel data.
-func (g *Endpoint) connect(conn net.Conn, target, username string) (*bufio.Reader, error) {
+func (g *Endpoint) connect(ctx context.Context, conn net.Conn, target, username string) (*bufio.Reader, error) {
 	head := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n"
 	if username != "" || g.Password != "" {
 		creds := base64.StdEncoding.EncodeToString([]byte(username + ":" + g.Password))
 		head += "Proxy-Authorization: Basic " + creds + "\r\n"
+	}
+	if g.CountHops {
+		head += hopsHeader + ": " + strconv.Itoa(hopsFrom(ctx)+1) + "\r\n"
 	}
 	if _, err := io.WriteString(conn, head+"\r\n"); err != nil {
 		return nil, fmt.Errorf("upstream: write CONNECT: %w", err)
@@ -136,6 +142,11 @@ func (g *Endpoint) connect(conn net.Conn, target, username string) (*bufio.Reade
 		return br, nil
 	case 407:
 		return nil, ErrAuthRejected
+	case 400:
+		if g.CountHops {
+			return nil, fmt.Errorf("%w: the other rexy rejected the username or has no such provider", ErrInvalidSpec)
+		}
+		fallthrough
 	default:
 		return nil, fmt.Errorf("%w: gateway returned %d", ErrTargetRefused, status)
 	}

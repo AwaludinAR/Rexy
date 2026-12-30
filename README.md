@@ -124,6 +124,19 @@ once.
 > The operator of a public proxy can read and modify unencrypted traffic. Don't
 > send credentials over plain HTTP.
 
+### Another Rexy
+
+A Rexy on another machine can be a provider too. The endpoint is its URL, and the
+password is the one its clients must send:
+
+```sh
+rexy provider add home --adapter rexy --endpoint https://proxy.example.com
+curl -x http://provider-home-country-us:x@127.0.0.1:8080 https://example.com
+```
+
+It uses the default provider over there. To choose another one, name it with
+`--account`. Which routing options work depends on that provider.
+
 ### System proxy
 
 `rexy connect` points the computer's proxy settings at a provider and restores
@@ -133,8 +146,8 @@ them when you press Ctrl+C:
 rexy connect country-us
 ```
 
-To use a Rexy that runs on another machine, pass its URL. This computer then
-needs no provider of its own:
+To use [another Rexy](#another-rexy) without saving it as a provider, pass its
+URL:
 
 ```sh
 rexy connect country-us --gateway https://proxy.example.com

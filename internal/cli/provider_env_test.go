@@ -89,12 +89,20 @@ func TestEnvProviderStatic(t *testing.T) {
 	}
 }
 
+func TestEnvProviderRexy(t *testing.T) {
+	st := testStore(t)
+	setProviderEnv(t, "rexy", "", "", "https://proxy.example.com")
+	mustSaveEnvProvider(t, st, `provider "main" added (from the environment)`)
+	mustSaveEnvProvider(t, st, "")
+}
+
 func TestServeReportsBadProviderEnv(t *testing.T) {
 	testStore(t)
 	for _, c := range []struct{ adapter, account, password, endpoint, want string }{
 		{"", "", "", "", "no providers configured; run: rexy provider add, or set " + providerAdapterEnv},
 		{"decodo", "", "", "", "needs " + providerAccountEnv + " and " + providerPasswordEnv},
 		{"decodo", "acme", "", "", "needs " + providerPasswordEnv},
+		{"rexy", "", "s3cret", "", "needs " + providerEndpointEnv},
 		{"nope", "acme", "s3cret", "", `unknown adapter "nope"`},
 		{"decodo", "acme", "s3cret", "no-port", "invalid endpoint"},
 	} {

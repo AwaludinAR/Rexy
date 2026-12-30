@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"github.com/AwaludinAR/rexy/internal/proxy"
 	"github.com/AwaludinAR/rexy/internal/store"
 	"github.com/AwaludinAR/rexy/internal/sysproxy"
+	"github.com/AwaludinAR/rexy/pkg/adapter/rexy"
 	"github.com/AwaludinAR/rexy/pkg/grammar"
 	"github.com/AwaludinAR/rexy/pkg/upstream"
 )
@@ -49,7 +49,7 @@ If macOS wants an administrator password for this, sudo asks for it. Only a smal
 helper that changes the proxy settings then runs as root.
 
 With --gateway, the traffic goes to a rexy that runs elsewhere, and this computer
-needs no provider of its own.
+needs no provider of its own. To save it, add a provider with the rexy adapter.
 
 ` + dnsHelp + `
 
@@ -269,29 +269,23 @@ func useProvider(ctx context.Context, cfg *proxy.Config, st *store.Store, spec g
 	return p, nil
 }
 
-// gatewayDialer sends its own username, because the provider and label in it
-// belong to the other rexy.
-type gatewayDialer struct {
-	endpoint *upstream.Endpoint
-	username string
-}
-
-func (d gatewayDialer) Dial(ctx context.Context, target string, _ grammar.Spec, _ string) (net.Conn, error) {
-	return d.endpoint.Dial(ctx, target, d.username)
-}
-
 func useGateway(ctx context.Context, cfg *proxy.Config, rawURL string, spec grammar.Spec, password string, dns *dnsMode) error {
-	endpoint, err := parseGateway(rawURL)
+	endpoint, err := rexy.ParseEndpoint(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid --gateway: %w; the username is the argument and the password goes in %s", err, gatewayPasswordEnv)
+	}
+	endpoint.Password = password
+	home, err := config.Home()
 	if err != nil {
 		return err
 	}
-	if password == "" {
-		// A gateway without a password still wants a login.
-		password = "x"
+	if cfg.Salt, err = config.LoadOrCreateSalt(config.SaltPath(home)); err != nil {
+		return err
 	}
-	endpoint.Password = password
-	dialer := dns.wrap(gatewayDialer{endpoint: endpoint, username: spec.String()})
-	conn, err := dialer.Dial(ctx, defaultCheckTarget, grammar.Spec{}, "")
+	// The provider in the username belongs to the other rexy.
+	dialer := dns.wrap(&rexy.Adapter{Endpoint: endpoint, Provider: spec.Provider})
+	spec.Provider = ""
+	conn, err := dialer.Dial(ctx, defaultCheckTarget, spec, localLabel(spec, cfg.Salt))
 	if errors.Is(err, upstream.ErrAuthRejected) {
 		return fmt.Errorf("the gateway rejected the password; set %s or pass --password", gatewayPasswordEnv)
 	}
@@ -299,25 +293,10 @@ func useGateway(ctx context.Context, cfg *proxy.Config, rawURL string, spec gram
 		return fmt.Errorf("the gateway failed: %s", printable(describeError(err)))
 	}
 	conn.Close()
-	cfg.Spec = &grammar.Spec{}
+	cfg.Spec = &spec
 	cfg.DefaultProvider = endpoint.Addr
 	cfg.Providers = map[string]proxy.Dialer{endpoint.Addr: dialer}
 	return nil
-}
-
-func parseGateway(rawURL string) (*upstream.Endpoint, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil || u.Hostname() == "" || (u.Scheme != upstream.HTTP && u.Scheme != upstream.HTTPS) {
-		return nil, errors.New("invalid --gateway: expected a URL such as https://proxy.example.com or http://192.0.2.10:8080")
-	}
-	if u.User != nil {
-		return nil, fmt.Errorf("--gateway takes no login; pass the username as the argument and the password in %s", gatewayPasswordEnv)
-	}
-	port := u.Port()
-	if port == "" {
-		port = map[string]string{upstream.HTTP: "80", upstream.HTTPS: "443"}[u.Scheme]
-	}
-	return &upstream.Endpoint{Protocol: u.Scheme, Addr: net.JoinHostPort(u.Hostname(), port)}, nil
 }
 
 func describeSpec(spec grammar.Spec) string {

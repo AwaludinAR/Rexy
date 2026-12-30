@@ -25,13 +25,18 @@ func newProviderAddCmd() *cobra.Command {
 
 In a terminal, rexy asks for anything you leave out. When you change a provider,
 the values you leave out stay as they are, but a new account needs its password.
-The first provider you add becomes the default.`,
+The first provider you add becomes the default.
+
+With the rexy adapter, the endpoint is the URL of another rexy and the password is
+the one its clients must send. The account is a provider over there; without one,
+that rexy uses its default.`,
 		Example: `  rexy provider add
   rexy provider add main
   rexy provider add main --endpoint proxy.example.net:443
   printf %s "$SECRET" | rexy provider add main --adapter decodo \
     --account acme --password-stdin
-  rexy provider add free --adapter static`,
+  rexy provider add free --adapter static
+  rexy provider add home --adapter rexy --endpoint https://proxy.example.com`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 1 {
@@ -59,8 +64,8 @@ The first provider you add becomes the default.`,
 		},
 	}
 	cmd.Flags().StringVar(&in.Adapter, "adapter", "", "provider adapter: "+strings.Join(adapterNames(), ", ")+" (default "+adapterKinds[0].name+")")
-	cmd.Flags().StringVar(&in.Account, "account", "", "provider account name")
-	cmd.Flags().StringVar(&in.Endpoint, "endpoint", "", "provider host:port (default depends on the adapter)")
+	cmd.Flags().StringVar(&in.Account, "account", "", "provider account name, or a provider on the other rexy")
+	cmd.Flags().StringVar(&in.Endpoint, "endpoint", "", "provider host:port, or a URL for the rexy adapter (default depends on the adapter)")
 	cmd.Flags().StringVar(&in.Password, "password", "", "provider password; other processes can see it, so prefer --password-stdin or "+providerPasswordEnv)
 	cmd.Flags().BoolVar(&passwordStdin, "password-stdin", false, "read the provider password from stdin")
 	cmd.MarkFlagsMutuallyExclusive("password", "password-stdin")
@@ -90,7 +95,10 @@ func addProvider(ctx context.Context, out io.Writer, st *store.Store, in provide
 		in.inheritPassword(stored)
 	}
 
-	if missing := in.missing(); len(missing) > 0 {
+	missing := in.missing()
+	// Without a password a gateway may refuse everyone, so ask when someone can answer.
+	askPassword := in.remote() && stored == nil && in.Password == "" && isTerminal()
+	if len(missing) > 0 || askPassword {
 		if !isTerminal() {
 			if stored != nil && nothingGiven {
 				return fmt.Errorf("provider %q already exists; pass the values you want to change", in.Name)

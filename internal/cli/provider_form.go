@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/huh"
 	"golang.org/x/term"
 
 	"github.com/AwaludinAR/rexy/internal/store"
+	"github.com/AwaludinAR/rexy/pkg/adapter/rexy"
 )
 
 type providerInput struct {
@@ -52,7 +54,7 @@ func (v *providerInput) inherit(stored *store.Provider) {
 }
 
 func (v *providerInput) canKeepPassword(stored *store.Provider) bool {
-	return stored != nil && v.Adapter == stored.Adapter && strings.TrimSpace(v.Account) == stored.Account
+	return stored != nil && v.Adapter == stored.Adapter && (v.remote() || strings.TrimSpace(v.Account) == stored.Account)
 }
 
 func (v *providerInput) inheritPassword(stored *store.Provider) {
@@ -66,12 +68,23 @@ func (v *providerInput) pooled() bool {
 	return err == nil && kind.pooled
 }
 
+func (v *providerInput) remote() bool {
+	kind, err := findAdapter(v.Adapter)
+	return err == nil && kind.remote
+}
+
 func (v *providerInput) missing() []string {
 	var out []string
 	if strings.TrimSpace(v.Name) == "" {
 		out = append(out, "<name>")
 	}
 	if v.pooled() {
+		return out
+	}
+	if v.remote() {
+		if strings.TrimSpace(v.Endpoint) == "" {
+			out = append(out, "--endpoint")
+		}
 		return out
 	}
 	if strings.TrimSpace(v.Account) == "" {
@@ -107,10 +120,16 @@ func normalizeProviderInput(v *providerInput) error {
 	if v.Endpoint == "" {
 		v.Endpoint = kind.defaultEndpoint
 	}
-	if _, _, err := net.SplitHostPort(v.Endpoint); err != nil {
-		return fmt.Errorf("invalid endpoint %q: expected host:port", v.Endpoint)
+	if v.Endpoint, err = kind.normalizeEndpoint(v.Endpoint); err != nil {
+		return fmt.Errorf("invalid endpoint: %w", err)
 	}
 	v.Account = strings.TrimSpace(v.Account)
+	if kind.remote {
+		if v.Account = strings.ToLower(v.Account); v.Account != "" && !isProviderName(v.Account) {
+			return fmt.Errorf("invalid account %q: expected the name of a provider on the other rexy", v.Account)
+		}
+		return nil
+	}
 	if v.Account == "" {
 		return errors.New("account is required")
 	}
@@ -118,6 +137,25 @@ func normalizeProviderInput(v *providerInput) error {
 		return fmt.Errorf("password is required (or set %s)", providerPasswordEnv)
 	}
 	return nil
+}
+
+func (k adapterKind) normalizeEndpoint(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if k.remote {
+		endpoint, err := rexy.ParseEndpoint(s)
+		if err != nil {
+			return "", err
+		}
+		return endpoint.Protocol + "://" + endpoint.Addr, nil
+	}
+	host, port, err := net.SplitHostPort(s)
+	if err != nil || host == "" || strings.Contains(host, "/") {
+		return "", errors.New("expected host:port")
+	}
+	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+		return "", errors.New("expected host:port with a port number")
+	}
+	return s, nil
 }
 
 func isTerminal() bool {
@@ -182,36 +220,51 @@ func runProviderForm(v *providerInput, stored *store.Provider, nameTaken func(st
 				Title("Endpoint").
 				DescriptionFunc(func() string {
 					kind, _ := findAdapter(v.Adapter)
+					if kind.remote {
+						return "URL of the other rexy, such as https://proxy.example.com"
+					}
 					return "host:port, or leave empty for " + kind.defaultEndpoint
 				}, &v.Adapter).
-				Placeholder("host:port").
 				Value(&v.Endpoint).
 				Validate(func(s string) error {
-					s = strings.TrimSpace(s)
-					if s == "" {
-						return nil
+					kind, err := findAdapter(v.Adapter)
+					if err != nil || (strings.TrimSpace(s) == "" && !kind.remote) {
+						return err
 					}
-					if _, _, err := net.SplitHostPort(s); err != nil {
-						return errors.New("expected host:port")
-					}
-					return nil
+					_, err = kind.normalizeEndpoint(s)
+					return err
 				}),
 		).WithHideFunc(v.pooled),
 		huh.NewGroup(
 			huh.NewInput().
 				Title("Account").
-				Description("your account name at the provider").
+				DescriptionFunc(func() string {
+					if v.remote() {
+						return "a provider on the other rexy, or leave empty for its default"
+					}
+					return "your account name at the provider"
+				}, &v.Adapter).
 				Value(&v.Account).
-				Validate(huh.ValidateNotEmpty()),
+				Validate(func(s string) error {
+					if v.remote() {
+						return nil
+					}
+					return huh.ValidateNotEmpty()(s)
+				}),
 		).WithHideFunc(v.pooled),
 		huh.NewGroup(
 			huh.NewInput().
 				Title("Password").
-				Description(passwordDesc).
+				DescriptionFunc(func() string {
+					if v.remote() && stored == nil {
+						return passwordDesc + "; leave empty if the other rexy has none"
+					}
+					return passwordDesc
+				}, &v.Adapter).
 				EchoMode(huh.EchoModePassword).
 				Value(&v.Password).
 				Validate(func(s string) error {
-					if s != "" || v.canKeepPassword(stored) {
+					if s != "" || v.remote() || v.canKeepPassword(stored) {
 						return nil
 					}
 					return errors.New("password is required")

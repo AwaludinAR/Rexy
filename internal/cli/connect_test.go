@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AwaludinAR/rexy/internal/proxy"
 	"github.com/AwaludinAR/rexy/internal/sysproxy"
 	"github.com/AwaludinAR/rexy/pkg/grammar"
 )
@@ -138,36 +137,15 @@ func TestConnectThroughAnotherRexy(t *testing.T) {
 	system := useFakeSystem(t)
 	t.Setenv(gatewayPasswordEnv, "secret")
 
-	type request struct {
-		spec  grammar.Spec
-		label string
-	}
-	requests := make(chan request, 4)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	remote := proxy.New(proxy.Config{
-		Salt:     []byte("salt"),
-		Password: "secret",
-		Providers: map[string]proxy.Dialer{"other": dialerFunc(func(spec grammar.Spec, label string) (net.Conn, error) {
-			requests <- request{spec, label}
-			client, server := net.Pipe()
-			server.Close()
-			return client, nil
-		})},
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go remote.Serve(ctx, ln)
+	url, requests := startRemote(t, "secret")
 
 	// This computer has no provider called "other", only the gateway does.
-	addr, wait := startConnect(t, system, "provider-other-country-de-label-laptop", "--gateway", "http://"+ln.Addr().String())
+	addr, wait := startConnect(t, system, "provider-other-country-de-label-laptop", "--gateway", url)
 	if status := connectStatus(t, addr); status != http.StatusOK {
 		t.Errorf("status = %d, want 200", status)
 	}
 	for range 2 {
-		if r := <-requests; r.spec.Country != "de" || r.label != "laptop" {
+		if r := <-requests; r.provider != "other" || r.spec.Country != "de" || r.label != "laptop" {
 			t.Errorf("gateway got %+v", r)
 		}
 	}
@@ -195,7 +173,7 @@ func TestConnectChangesNothingWhenItFails(t *testing.T) {
 	for want, args := range map[string][]string{
 		"rejected the login":               {},
 		"the gateway rejected the passwor": {"--gateway", "http://" + denied},
-		"--gateway takes no login":         {"--gateway", "https://user:pass@proxy.example.com"},
+		"takes no login":                   {"--gateway", "https://user:pass@proxy.example.com"},
 		"invalid --gateway":                {"--gateway", "proxy.example.com:443"},
 		"invalid --bypass":                 {"--bypass", "a.example.com;b.example.com"},
 		"add --gateway":                    {"--password", "secret"},
@@ -227,17 +205,5 @@ func TestConnectWithExitDNSNeedsAWorkingLookup(t *testing.T) {
 	}
 	if system.addr() != "original" {
 		t.Errorf("system proxy = %q, want the original", system.addr())
-	}
-}
-
-func TestParseGatewayPort(t *testing.T) {
-	for in, want := range map[string]string{
-		"https://proxy.example.com":  "proxy.example.com:443",
-		"http://proxy.example.com":   "proxy.example.com:80",
-		"http://[2001:db8::1]:8080/": "[2001:db8::1]:8080",
-	} {
-		if got, err := parseGateway(in); err != nil || got.Addr != want {
-			t.Errorf("parseGateway(%q) = %+v, %v; want %s", in, got, err, want)
-		}
 	}
 }
