@@ -18,6 +18,7 @@ import (
 const (
 	socks5Version = 0x05
 
+	socks5MethodNoLogin  = 0x00
 	socks5MethodPassword = 0x02
 	socks5MethodNone     = 0xff
 
@@ -49,22 +50,28 @@ func (e *socks5Error) Error() string { return e.msg }
 func (s *Server) handleSOCKS5(ctx context.Context, client net.Conn, br *bufio.Reader) {
 	access := &Access{StartedAt: time.Now(), Method: "SOCKS5"}
 
-	offered, err := acceptsSOCKS5Password(br)
+	methods, err := readSOCKS5Methods(br)
 	if err != nil {
 		return
 	}
-	if !offered {
+	method := byte(socks5MethodPassword)
+	if s.cfg.Spec != nil && bytes.IndexByte(methods, socks5MethodNoLogin) >= 0 {
+		method = socks5MethodNoLogin
+	}
+	if bytes.IndexByte(methods, method) < 0 {
 		access.fail(errNoCredentials)
 		s.reportAccess(access)
 		client.Write([]byte{socks5Version, socks5MethodNone})
 		return
 	}
-	if _, err := client.Write([]byte{socks5Version, socks5MethodPassword}); err != nil {
+	if _, err := client.Write([]byte{socks5Version, method}); err != nil {
 		return
 	}
-	user, password, err := readSOCKS5Login(br)
-	if err != nil {
-		return
+	var user, password string
+	if method == socks5MethodPassword {
+		if user, password, err = readSOCKS5Login(br); err != nil {
+			return
+		}
 	}
 	defer s.reportAccess(access)
 
@@ -72,12 +79,16 @@ func (s *Server) handleSOCKS5(ctx context.Context, client net.Conn, br *bufio.Re
 	access.Provider = providerName
 	if err != nil {
 		access.fail(err)
-		client.Write([]byte{socks5LoginVersion, socks5LoginFailed})
+		if method == socks5MethodPassword {
+			client.Write([]byte{socks5LoginVersion, socks5LoginFailed})
+		}
 		return
 	}
-	if _, err := client.Write([]byte{socks5LoginVersion, socks5LoginOK}); err != nil {
-		access.Err = err
-		return
+	if method == socks5MethodPassword {
+		if _, err := client.Write([]byte{socks5LoginVersion, socks5LoginOK}); err != nil {
+			access.Err = err
+			return
+		}
 	}
 
 	target, err := readSOCKS5Target(br)
@@ -113,16 +124,14 @@ func (s *Server) handleSOCKS5(ctx context.Context, client net.Conn, br *bufio.Re
 	s.relay(ctx, client, br, up, access, label)
 }
 
-func acceptsSOCKS5Password(br *bufio.Reader) (bool, error) {
+func readSOCKS5Methods(br *bufio.Reader) ([]byte, error) {
 	var head [2]byte
 	if _, err := io.ReadFull(br, head[:]); err != nil {
-		return false, err
+		return nil, err
 	}
 	methods := make([]byte, head[1])
-	if _, err := io.ReadFull(br, methods); err != nil {
-		return false, err
-	}
-	return bytes.IndexByte(methods, socks5MethodPassword) >= 0, nil
+	_, err := io.ReadFull(br, methods)
+	return methods, err
 }
 
 func readSOCKS5Login(br *bufio.Reader) (user, password string, err error) {

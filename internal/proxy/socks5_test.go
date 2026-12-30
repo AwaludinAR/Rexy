@@ -13,6 +13,8 @@ import (
 
 	"golang.org/x/net/proxy"
 
+	"github.com/AwaludinAR/rexy/pkg/adapter/shifter"
+	"github.com/AwaludinAR/rexy/pkg/grammar"
 	"github.com/AwaludinAR/rexy/pkg/upstream"
 )
 
@@ -181,5 +183,49 @@ func TestSOCKS5TunnelIsObserved(t *testing.T) {
 	}
 	if tun := tunnels[0]; tun.Host != "example.com" || tun.Port != 443 || tun.Label != "laptop" || tun.Provider != "main" {
 		t.Fatalf("tunnel = %+v", tun)
+	}
+}
+
+func TestSpecAppliesToEveryClient(t *testing.T) {
+	fg := startFakeGateway(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := New(Config{
+		Salt:            []byte("salt"),
+		Providers:       map[string]Dialer{"main": &shifter.Adapter{Endpoint: &upstream.Endpoint{Addr: fg.ln.Addr().String()}, Account: "acme"}},
+		DefaultProvider: "main",
+		Password:        "secret",
+		Spec:            &grammar.Spec{Country: "us", Label: "laptop"},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go srv.Serve(ctx, ln)
+
+	want := "customer-acme-subaccount-laptop-country-us"
+	noLogin, err := proxy.SOCKS5("tcp", ln.Addr().String(), nil, proxy.Direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, dial := range map[string]func() (net.Conn, error){
+		"SOCKS5 without a login": func() (net.Conn, error) { return noLogin.Dial("tcp", "example.com:443") },
+		"SOCKS5 with a login": func() (net.Conn, error) {
+			return dialSOCKS5(ln.Addr().String(), "country-de", "x", "example.com:443")
+		},
+		"HTTP without a login": func() (net.Conn, error) {
+			e := &upstream.Endpoint{Addr: ln.Addr().String()}
+			return e.Dial(context.Background(), "example.com:443", "")
+		},
+	} {
+		conn, err := dial()
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		conn.Close()
+		if fg.lastUser() != want {
+			t.Errorf("%s: gateway user = %q, want %q", name, fg.lastUser(), want)
+		}
 	}
 }

@@ -30,6 +30,9 @@ type Config struct {
 	DefaultProvider string
 	// Password is what clients must send. If empty, any password is accepted.
 	Password string
+	// Spec, if set, applies to every client. They need no login, and one they
+	// send is ignored.
+	Spec     *grammar.Spec
 	Observer Observer
 	// OnAccess is called from many goroutines at once.
 	OnAccess func(Access)
@@ -186,13 +189,16 @@ var errNoCredentials = &statusError{code: http.StatusProxyAuthRequired, msg: "pr
 
 func (s *Server) resolveRequest(client net.Conn, req *http.Request) (grammar.Spec, string, string, Dialer, error) {
 	user, password, ok := basicAuth(req.Header.Get("Proxy-Authorization"))
-	if !ok {
+	if !ok && s.cfg.Spec == nil {
 		return grammar.Spec{}, "", "", nil, errNoCredentials
 	}
 	return s.resolve(client, user, password)
 }
 
 func (s *Server) resolve(client net.Conn, user, password string) (grammar.Spec, string, string, Dialer, error) {
+	if s.cfg.Spec != nil {
+		return s.route(client, *s.cfg.Spec)
+	}
 	if s.cfg.Password != "" && subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Password)) != 1 {
 		return grammar.Spec{}, "", "", nil, &statusError{code: http.StatusProxyAuthRequired, msg: "wrong proxy password"}
 	}
@@ -200,6 +206,10 @@ func (s *Server) resolve(client net.Conn, user, password string) (grammar.Spec, 
 	if err != nil {
 		return grammar.Spec{}, "", "", nil, &statusError{code: http.StatusBadRequest, msg: err.Error()}
 	}
+	return s.route(client, spec)
+}
+
+func (s *Server) route(client net.Conn, spec grammar.Spec) (grammar.Spec, string, string, Dialer, error) {
 	providerName := spec.Provider
 	if providerName == "" {
 		providerName = s.cfg.DefaultProvider
