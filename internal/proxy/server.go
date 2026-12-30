@@ -32,7 +32,9 @@ type Config struct {
 	Password string
 	// Spec, if set, applies to every client. They need no login, and one they
 	// send is ignored.
-	Spec     *grammar.Spec
+	Spec *grammar.Spec
+	// Sessions, if set, lets clients rotate the exit of a session.
+	Sessions Sessions
 	Observer Observer
 	// OnAccess is called from many goroutines at once.
 	OnAccess func(Access)
@@ -52,6 +54,7 @@ type Server struct {
 	cfg Config
 	// halfOpenTimeout is how long a tunnel may stay silent after one side is done.
 	halfOpenTimeout time.Duration
+	sessionConns    sessionConns
 }
 
 func New(cfg Config) *Server { return &Server{cfg: cfg, halfOpenTimeout: halfOpenTimeout} }
@@ -128,6 +131,11 @@ func (s *Server) handle(ctx context.Context, client net.Conn) {
 
 		if req.Method == http.MethodConnect {
 			s.handleConnect(ctx, client, req, br)
+			return
+		}
+		if s.isSessionRequest(req) {
+			s.handleSession(ctx, client, req)
+			closeGently(client)
 			return
 		}
 		if !s.handlePlain(ctx, client, req) {
@@ -261,7 +269,7 @@ func (s *Server) handleConnect(ctx context.Context, client net.Conn, req *http.R
 		return
 	}
 	access.Target = target
-	up, err := dialer.Dial(ctx, target, spec, label)
+	up, err := s.dial(ctx, dialer, providerName, target, spec, label)
 	if err != nil {
 		fail(dialError(err))
 		return
@@ -320,8 +328,11 @@ func writeError(w io.Writer, err error) {
 
 func writeStatus(w io.Writer, code int, msg string) {
 	auth := ""
-	if code == http.StatusProxyAuthRequired {
+	switch code {
+	case http.StatusProxyAuthRequired:
 		auth = "Proxy-Authenticate: Basic realm=\"rexy\"\r\n"
+	case http.StatusUnauthorized:
+		auth = "WWW-Authenticate: Basic realm=\"rexy\"\r\n"
 	}
-	fmt.Fprintf(w, "HTTP/1.1 %d %s\r\n%sContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n%s\n", code, http.StatusText(code), auth, msg)
+	fmt.Fprintf(w, "HTTP/1.1 %d %s\r\n%sContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n%s\n", code, http.StatusText(code), auth, msg)
 }

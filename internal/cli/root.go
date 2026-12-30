@@ -59,6 +59,6 @@ func NewRoot() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	cmd.AddCommand(newServeCmd(), newConnectCmd(), newDisconnectCmd(), newSystemProxyHelperCmd(), newProviderCmd(), newPoolCmd(), newFlowsCmd())
+	cmd.AddCommand(newServeCmd(), newConnectCmd(), newDisconnectCmd(), newSystemProxyHelperCmd(), newProviderCmd(), newPoolCmd(), newSessionCmd(), newFlowsCmd())
 	return cmd
 }

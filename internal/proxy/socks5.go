@@ -104,7 +104,7 @@ func (s *Server) handleSOCKS5(ctx context.Context, client net.Conn, br *bufio.Re
 	access.Target = target
 	client.SetReadDeadline(time.Time{})
 
-	up, err := dialer.Dial(ctx, target, spec, label)
+	up, err := s.dial(ctx, dialer, providerName, target, spec, label)
 	if err != nil {
 		access.fail(dialError(err))
 		reply := byte(socks5GeneralFailure)

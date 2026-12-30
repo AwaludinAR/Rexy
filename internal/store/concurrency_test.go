@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,13 +75,16 @@ func TestOpenNewDatabaseAtTheSameTime(t *testing.T) {
 }
 
 func TestUpgradeDatabaseAtTheSameTime(t *testing.T) {
-	first, err := migrationsFS.ReadFile("migrations/0001_init.sql")
+	migs, err := loadMigrations(migrationsFS)
 	if err != nil {
 		t.Fatal(err)
 	}
+	current := migs[len(migs)-1].version
 	next := fstest.MapFS{
-		"migrations/0001_init.sql": {Data: first},
-		"migrations/0002_next.sql": {Data: []byte("CREATE TABLE next (id INTEGER)")},
+		fmt.Sprintf("migrations/%04d_next.sql", current+1): {Data: []byte("CREATE TABLE next (id INTEGER)")},
+	}
+	for _, m := range migs {
+		next["migrations/"+m.name] = &fstest.MapFile{Data: []byte(m.sql)}
 	}
 	for range 10 {
 		dir := t.TempDir()
@@ -118,8 +122,8 @@ func TestUpgradeDatabaseAtTheSameTime(t *testing.T) {
 			t.Fatal(err)
 		}
 		var version int
-		if err := saved.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
-			t.Errorf("backup version = %d, %v; want 1", version, err)
+		if err := saved.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != current {
+			t.Errorf("backup version = %d, %v; want %d", version, err, current)
 		}
 		saved.Close()
 	}

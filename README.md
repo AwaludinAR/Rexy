@@ -18,6 +18,7 @@ curl -x socks5h://country-us:x@127.0.0.1:8080 https://example.com
 
 - Works with any client that supports an HTTP or SOCKS5 proxy
 - Target by country, region, city or ASN, with sticky sessions
+- A new exit for a session on demand, by command or link
 - Built-in support for Shifter and Decodo
 - HTTP and SOCKS5 proxy lists with health checks and automatic failover
 - System proxy setup for macOS, Windows and GNOME
@@ -124,6 +125,38 @@ once.
 > The operator of a public proxy can read and modify unencrypted traffic. Don't
 > send credentials over plain HTTP.
 
+### Sessions
+
+Requests with the same `sid` share an exit. Give each browser profile, account or
+job its own `sid` to keep their exits apart, and set a `ttl`, because a provider's
+default can be short:
+
+```
+country-us-sid-shop1-ttl-3600
+country-us-sid-shop2-ttl-3600
+```
+
+To give a session a new exit without changing its username:
+
+```sh
+rexy session rotate country-us-sid-shop1
+```
+
+Some browsers have a field for a link that changes a proxy's IP. This prints one
+for the session:
+
+```sh
+rexy session link country-us-sid-shop1 --gateway https://proxy.example.com
+```
+
+For another session, copy the link and change `shop1` in it. The link does not
+contain the gateway password and gives no access to the proxy, but anyone who has
+it can rotate all sessions.
+
+Both commands need a running gateway, `http://127.0.0.1:8080` by default. Rotating
+closes the session's open connections. With a small proxy list, the new exit can
+be the same one again.
+
 ### Another Rexy
 
 A Rexy on another machine can be a provider too. The endpoint is its URL, and the
@@ -192,7 +225,7 @@ Run `rexy <command> --help` for all commands and flags.
 | Variable | Description | Default |
 | --- | --- | --- |
 | `REXY_HOME` | Data directory | `~/.rexy` |
-| `REXY_GATEWAY_PASSWORD` | Password clients must send, also used by `rexy connect --gateway` | none |
+| `REXY_GATEWAY_PASSWORD` | Password clients must send, also used by `rexy connect --gateway` and `rexy session` | none |
 | `REXY_PROVIDER_ADAPTER` | Adapter of the provider that `rexy serve` saves as `main` | none |
 | `REXY_PROVIDER_ACCOUNT` | Account of that provider | none |
 | `REXY_PROVIDER_PASSWORD` | Password of that provider, also used by `rexy provider add` | none |

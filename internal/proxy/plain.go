@@ -53,7 +53,7 @@ func (s *Server) handlePlain(ctx context.Context, client net.Conn, req *http.Req
 		req.Header.Del("Expect")
 	}
 
-	up, err := dialer.Dial(ctx, target, spec, label)
+	up, err := s.dial(ctx, dialer, providerName, target, spec, label)
 	if err != nil {
 		fail(dialError(err))
 		return false

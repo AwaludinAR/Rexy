@@ -11,7 +11,8 @@ import (
 type Access struct {
 	StartedAt time.Time
 	Duration  time.Duration
-	// Method is "SOCKS5" for a SOCKS5 tunnel.
+	// Method is "SOCKS5" for a SOCKS5 tunnel, and "LINK" or "ROTATE" for a
+	// request about a session, which is then the target.
 	Method string
 	// Target comes straight from the client, so treat it as untrusted.
 	Target   string

@@ -124,6 +124,7 @@ and ` + providerEndpointEnv + `.`,
 				Providers:       dialers,
 				DefaultProvider: def,
 				Password:        password,
+				Sessions:        st,
 				Observer:        observer,
 				OnAccess:        onAccess,
 				OnAcceptError: func(err error) {

@@ -162,6 +162,17 @@ func isTerminal() bool {
 	return term.IsTerminal(int(os.Stdin.Fd()))
 }
 
+func promptSecret(title string) (string, error) {
+	var secret string
+	err := huh.NewForm(huh.NewGroup(
+		huh.NewInput().Title(title).EchoMode(huh.EchoModePassword).Value(&secret).Validate(huh.ValidateNotEmpty()),
+	)).Run()
+	if errors.Is(err, huh.ErrUserAborted) {
+		return "", errors.New("cancelled")
+	}
+	return secret, err
+}
+
 func maskSecret(s string) string {
 	if s == "" {
 		return "(empty)"
