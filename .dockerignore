@@ -1,0 +1,8 @@
+.local
+bin
+dist
+/rexy
+*.db
+*.db-shm
+*.db-wal
+.env

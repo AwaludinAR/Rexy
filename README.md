@@ -1,0 +1,149 @@
+# Rexy
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A self-hosted proxy router. One local endpoint for all your proxies.
+
+Rexy sits between your apps and your upstream proxies, whether they come from a
+provider or a plain list. Pick the upstream, country or session per request in
+the proxy username, and manage credentials in one place.
+
+```sh
+curl -x http://country-us:x@127.0.0.1:8080 https://example.com
+curl -x http://provider-decodo-country-de-sid-cart1:x@127.0.0.1:8080 https://example.com
+```
+
+## Features
+
+- Works with any client that supports an HTTP proxy
+- Target by country, region, city or ASN, with sticky sessions
+- Built-in support for Shifter and Decodo
+- HTTP and SOCKS5 proxy lists with health checks and automatic failover
+- Optional traffic capture for debugging
+- Runs on macOS, Linux and Windows with no dependencies
+
+## Installation
+
+Download a binary from the [releases page](https://github.com/AwaludinAR/rexy/releases),
+or install with Go:
+
+```sh
+go install github.com/AwaludinAR/rexy/cmd/rexy@latest
+```
+
+### Docker
+
+```sh
+docker run --rm -it -v rexy:/data ghcr.io/awaludinar/rexy provider add
+docker run -d --name rexy -v rexy:/data -p 127.0.0.1:8080:8080 ghcr.io/awaludinar/rexy
+```
+
+## Quick start
+
+```sh
+rexy provider add     # interactive setup
+rexy provider test    # check the connection
+rexy serve            # listen on 127.0.0.1:8080
+```
+
+## Usage
+
+### Routing options
+
+Options go in the proxy username as `key-value` pairs joined by hyphens. The
+password can be anything unless you [set one](#configuration).
+
+| Option | Example | Description |
+| --- | --- | --- |
+| `provider` | `provider-decodo` | Provider to use instead of the default |
+| `country` | `country-us` | Two-letter country code |
+| `region` | `region-california` | State or region |
+| `city` | `city-new_york` | City, with underscores for spaces |
+| `asn` | `asn-7922` | Network number |
+| `os` | `os-windows` | Operating system of the exit device |
+| `type` | `type-residential` | Network type |
+| `sid` | `sid-cart1` | Session ID; requests with the same ID share an exit |
+| `ttl` | `ttl-600` | Session lifetime in seconds |
+| `strict` | `strict-true` | Fail instead of using a different exit |
+| `label` | `label-laptop` | Name for the client, shown in captured traffic |
+
+### Providers
+
+```sh
+rexy provider add decodo --adapter decodo
+rexy provider list
+rexy provider use decodo
+```
+
+| | `shifter` | `decodo` | `static` |
+| --- | :---: | :---: | :---: |
+| Country, city, ASN | ✓ | ✓ | ✓ |
+| Region | ✓ | US only | ✓ |
+| OS | ✓ | | |
+| Network type | ✓ | residential | |
+| Sticky sessions | up to 1 hour | up to 24 hours | while the proxy is up |
+
+### Proxy lists
+
+Use the `static` adapter for proxies you already have, or for public lists:
+
+```sh
+rexy provider add mylist --adapter static
+rexy pool import mylist proxies.txt
+rexy pool source add mylist https://example.com/socks5.txt --protocol socks5
+rexy pool list mylist
+```
+
+Lists contain one proxy per line:
+
+```
+203.0.113.10:8080
+203.0.113.11:8080:user:password
+socks5://user:password@203.0.113.12:1080
+```
+
+While `rexy serve` is running, it refreshes lists added by URL and checks
+proxies in the background. Run `rexy pool check mylist` to check all of them at
+once.
+
+> [!WARNING]
+> The operator of a public proxy can read and modify unencrypted traffic. Don't
+> send credentials over plain HTTP.
+
+### Traffic capture
+
+```sh
+rexy serve --capture
+rexy flows list --host example.com
+rexy flows show 42
+rexy flows clear --older-than 7d
+```
+
+Plain HTTP is recorded in full. HTTPS is not decrypted; only connection
+metadata is recorded.
+
+Run `rexy <command> --help` for all commands and flags.
+
+## Configuration
+
+| Variable | Description | Default |
+| --- | --- | --- |
+| `REXY_HOME` | Data directory | `~/.rexy` |
+| `REXY_GATEWAY_PASSWORD` | Password clients must send | none |
+| `REXY_PROVIDER_PASSWORD` | Provider password for `rexy provider add` | none |
+
+Provider credentials are stored unencrypted in the data directory.
+
+## Contributing
+
+Issues and pull requests are welcome. Run the tests before you submit a change:
+
+```sh
+go test ./...
+```
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org).
+
+## License
+
+[MIT](LICENSE)

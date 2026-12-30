@@ -1,0 +1,199 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"strconv"
+	"sync"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/AwaludinAR/rexy/internal/capture"
+	"github.com/AwaludinAR/rexy/internal/config"
+	"github.com/AwaludinAR/rexy/internal/pool"
+	"github.com/AwaludinAR/rexy/internal/proxy"
+	"github.com/AwaludinAR/rexy/internal/store"
+)
+
+const gatewayPasswordEnv = "REXY_GATEWAY_PASSWORD"
+
+func newServeCmd() *cobra.Command {
+	var (
+		listen    string
+		captureOn bool
+		quiet     bool
+		password  string
+	)
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "Run the local proxy gateway",
+		Long: `Run the local proxy gateway until you press ctrl+c.
+
+When a request or tunnel ends, rexy writes one line to stderr: time, status,
+method, target, provider and duration, then the bytes sent and received, or the
+error if it failed. URL paths and queries are never logged.
+
+For static providers, rexy also fetches their sources again every 3 hours and
+keeps checking proxies in the background, so that about 50 live ones are ready.`,
+		Example: `  rexy serve
+  rexy serve --listen 127.0.0.1:8899 --capture`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			home, err := config.Home()
+			if err != nil {
+				return err
+			}
+			st, err := openStore()
+			if err != nil {
+				return err
+			}
+			defer st.Close()
+
+			providers, err := st.Providers(ctx)
+			if err != nil {
+				return err
+			}
+			if len(providers) == 0 {
+				return errNoProviders
+			}
+			dialers := make(map[string]proxy.Dialer, len(providers))
+			for _, p := range providers {
+				d, err := newDialer(st, p)
+				if err != nil {
+					return err
+				}
+				dialers[p.Name] = d
+			}
+			saved, err := st.DefaultProvider(ctx)
+			if err != nil {
+				return err
+			}
+			def := effectiveDefault(providers, saved)
+			if def == "" {
+				return errNoDefaultProvider
+			}
+			if _, ok := dialers[def]; !ok {
+				return fmt.Errorf("default provider %q not found; run: rexy provider use <name>", def)
+			}
+			salt, err := config.LoadOrCreateSalt(config.SaltPath(home))
+			if err != nil {
+				return err
+			}
+
+			var observer proxy.Observer
+			var recorder *capture.Recorder
+			if captureOn {
+				recorder = capture.NewRecorder(st)
+				observer = recorder
+			}
+			if password == "" {
+				password = os.Getenv(gatewayPasswordEnv)
+			}
+			log := newAccessLog(cmd.ErrOrStderr())
+			var onAccess func(proxy.Access)
+			if !quiet {
+				onAccess = log.write
+			}
+			srv := proxy.New(proxy.Config{
+				Salt:            salt,
+				Providers:       dialers,
+				DefaultProvider: def,
+				Password:        password,
+				Observer:        observer,
+				OnAccess:        onAccess,
+			})
+			ln, err := net.Listen("tcp", listen)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "listening on http://%s (capture %s)\n", ln.Addr(), captureLabel(captureOn))
+			if !quiet {
+				printServeHints(cmd.ErrOrStderr(), ln.Addr(), def, len(providers), password != "")
+				if captureOn {
+					fmt.Fprintf(cmd.ErrOrStderr(), "capturing to a %s database; see: rexy flows list, rexy flows clear\n", formatBytes(databaseSize(config.DBPath(home))))
+				}
+				fmt.Fprint(cmd.ErrOrStderr(), "press ctrl+c to stop\n\n")
+			}
+			stopKeepers := startKeepers(ctx, st, providers, func(message string, warning bool) {
+				if warning || !quiet {
+					log.note(message, warning)
+				}
+			})
+			serveErr := srv.Serve(ctx, ln)
+			stopKeepers()
+			if recorder != nil {
+				if cerr := recorder.Close(); cerr != nil && serveErr == nil {
+					serveErr = cerr
+				}
+				if n := recorder.Dropped(); n > 0 {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d flows were not captured because rexy could not save them fast enough\n", n)
+				}
+			}
+			return serveErr
+		},
+	}
+	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:8080", "listen address")
+	cmd.Flags().BoolVar(&captureOn, "capture", false, "save plain HTTP traffic and HTTPS connection details to the database")
+	cmd.Flags().StringVar(&password, "password", "", "password clients must send (or "+gatewayPasswordEnv+"; any password works if unset)")
+	cmd.Flags().BoolVar(&quiet, "quiet", false, "print only the listening line and warnings")
+	return cmd
+}
+
+// startKeepers looks after the pool of each static provider. The returned func
+// waits until they stop using the store.
+func startKeepers(ctx context.Context, st *store.Store, providers []store.Provider, notify func(string, bool)) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	for _, p := range providers {
+		if kind, err := findAdapter(p.Adapter); err != nil || !kind.pooled {
+			continue
+		}
+		k := &pool.Keeper{Store: st, Provider: p.Name, Checker: pool.NewChecker(), Notify: notify}
+		running.Go(func() { k.Run(ctx) })
+	}
+	return func() {
+		cancel()
+		running.Wait()
+	}
+}
+
+func printServeHints(w io.Writer, addr net.Addr, def string, providers int, hasPassword bool) {
+	clientPassword := "x"
+	if hasPassword {
+		clientPassword = "<password>"
+	}
+	fmt.Fprintf(w, "default provider: %s (%d configured)\n", def, providers)
+	fmt.Fprintf(w, "try: curl -x 'http://country-us:%s@%s' https://example.com\n", clientPassword, clientAddr(addr))
+	if !hasPassword && !isLoopback(addr) {
+		fmt.Fprintf(w, "note: other devices can use this gateway; set %s to require a password\n", gatewayPasswordEnv)
+	}
+}
+
+func isLoopback(addr net.Addr) bool {
+	tcp, ok := addr.(*net.TCPAddr)
+	return ok && tcp.IP.IsLoopback()
+}
+
+// clientAddr swaps a wildcard address for one that a local client can connect to.
+func clientAddr(addr net.Addr) string {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok || !tcp.IP.IsUnspecified() {
+		return addr.String()
+	}
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(tcp.Port))
+}
+
+func captureLabel(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
+}
