@@ -45,7 +45,7 @@ The script checks the download against its checksum and puts `rexy` in
 directory and `REXY_VERSION` another version.
 
 To update later, run `rexy update`. `rexy update --check` only looks for a newer
-version. Restart a running gateway afterwards.
+version.
 
 You can also download a binary from the
 [releases page](https://github.com/AwaludinAR/Rexy/releases), or install with Go:
@@ -80,6 +80,22 @@ rexy provider add     # interactive setup
 rexy provider test    # check the connection
 rexy serve            # listen on 127.0.0.1:8080
 ```
+
+### Run in the background
+
+`rexy service` keeps the gateway running on macOS, and on Linux with systemd:
+
+```sh
+export REXY_GATEWAY_PASSWORD=...
+rexy service install --listen 0.0.0.0:8080
+rexy service status
+rexy service restart    # after you change providers
+rexy service uninstall
+```
+
+It runs as your own user and needs no root. On Linux it starts at boot, on macOS
+when you log in. Run `install` again to change a setting; the others stay as they
+are. `rexy update` restarts it.
 
 ## Usage
 

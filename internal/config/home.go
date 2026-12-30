@@ -24,6 +24,8 @@ func Home() (string, error) {
 
 func DBPath(home string) string { return filepath.Join(home, "rexy.db") }
 
+func ServicePath(home string) string { return filepath.Join(home, "service.json") }
+
 func SaltPath(home string) string { return filepath.Join(home, "salt") }
 
 func LoadOrCreateSalt(path string) ([]byte, error) {

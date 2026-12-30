@@ -26,8 +26,9 @@ func newUpdateCmd() *cobra.Command {
 		Long: `Replace this rexy with the latest release from GitHub. The download is checked
 against the checksum of the release.
 
-A gateway that is running keeps the old version until you restart it. Rexy only
-looks for updates when you run this command.`,
+The gateway of "rexy service" is restarted, which closes its open connections. One
+that runs in a terminal keeps the old version until you restart it. Rexy only looks
+for updates when you run this command.`,
 		Example: `  rexy update
   rexy update --check`,
 		Args: cobra.NoArgs,
@@ -97,7 +98,15 @@ func (u updater) update(cmd *cobra.Command) error {
 		return u.describe(err)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "updated rexy from %s to %s\n", u.current, latest.Version)
-	fmt.Fprintln(cmd.ErrOrStderr(), "if a gateway is running, restart it to use the new version")
+	restarted, err := restartRunningService(cmd.Context())
+	if err != nil {
+		return fmt.Errorf("rexy was updated, but the service was not restarted: %w", err)
+	}
+	if restarted {
+		fmt.Fprintln(cmd.OutOrStdout(), "restarted the service")
+	} else {
+		fmt.Fprintln(cmd.ErrOrStderr(), "if a gateway is running, restart it to use the new version")
+	}
 	return nil
 }
 

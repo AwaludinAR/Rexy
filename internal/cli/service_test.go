@@ -1,0 +1,166 @@
+package cli
+
+import (
+	"context"
+	"net"
+	"os"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/AwaludinAR/rexy/internal/config"
+	"github.com/AwaludinAR/rexy/internal/service"
+)
+
+// fakeService listens where the settings say, as the real gateway would.
+type fakeService struct {
+	home     string
+	state    service.State
+	ln       net.Listener
+	restarts int
+}
+
+func useFakeService(t *testing.T) *fakeService {
+	t.Helper()
+	f := &fakeService{state: service.NotInstalled}
+	newService = func(home string) (service.Service, error) {
+		f.home = home
+		return f, nil
+	}
+	thisProgram = func() (string, error) { return "/usr/local/bin/rexy", nil }
+	t.Cleanup(func() {
+		newService, thisProgram = service.New, os.Executable
+		f.stop()
+	})
+	return f
+}
+
+func (f *fakeService) stop() {
+	if f.ln != nil {
+		f.ln.Close()
+	}
+}
+
+func (f *fakeService) start() error {
+	f.stop()
+	settings, err := loadServiceSettings(f.home)
+	if err != nil {
+		return err
+	}
+	f.ln, err = net.Listen("tcp", settings.Listen)
+	f.state = service.Running
+	return err
+}
+
+func (f *fakeService) Install(context.Context, service.Command) (string, error) { return "", f.start() }
+
+func (f *fakeService) Uninstall(context.Context) error {
+	if f.state == service.NotInstalled {
+		return service.ErrNotInstalled
+	}
+	f.stop()
+	f.state = service.NotInstalled
+	return nil
+}
+
+func (f *fakeService) Restart(context.Context) error {
+	if f.state == service.NotInstalled {
+		return service.ErrNotInstalled
+	}
+	f.restarts++
+	return f.start()
+}
+
+func (f *fakeService) State(context.Context) (service.State, error) { return f.state, nil }
+func (f *fakeService) LogCommand() string                           { return "show the log" }
+func (f *fakeService) LimitsLog() bool                              { return true }
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().String()
+}
+
+func TestService(t *testing.T) {
+	testStore(t)
+	t.Setenv(gatewayPasswordEnv, "")
+	f := useFakeService(t)
+	addr := freeAddr(t)
+
+	if _, _, err := run(t, "", "service", "install", "--listen", addr); err == nil || !strings.Contains(err.Error(), "no providers") {
+		t.Fatalf("install without a provider: %v", err)
+	}
+	if _, _, err := run(t, "", "service", "restart"); err == nil || !strings.Contains(err.Error(), "rexy service install") {
+		t.Errorf("restart without a service: %v", err)
+	}
+	mustRun(t, "not installed", "service", "status")
+	mustRun(t, "added", "provider", "add", "main", "--endpoint", "h:1", "--account", "acme", "--password", "pw")
+
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	if _, _, err := run(t, "", "service", "install", "--listen", busy.Addr().String()); err == nil || !strings.Contains(err.Error(), "can't listen") {
+		t.Errorf("install on a busy port: %v", err)
+	}
+	if _, err := os.Stat(config.ServicePath(f.home)); !os.IsNotExist(err) {
+		t.Errorf("a failed install saved its settings: %v", err)
+	}
+
+	t.Setenv(gatewayPasswordEnv, "secret")
+	mustRun(t, "listens on "+addr, "service", "install", "--listen", addr)
+	info, err := os.Stat(config.ServicePath(f.home))
+	if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Errorf("settings: %v, %v", info, err)
+	}
+
+	t.Setenv(gatewayPasswordEnv, "")
+	mustRun(t, "listens on "+addr, "service", "install", "--dns", "exit")
+	if s, _ := loadServiceSettings(f.home); s != (serviceSettings{Listen: addr, DNS: dnsExit, Password: "secret"}) {
+		t.Errorf("settings after a change = %+v", s)
+	}
+	out, _, err := run(t, "", "service", "status")
+	if err != nil || !strings.Contains(out, addr) || !strings.Contains(out, "running") || strings.Contains(out, "secret") {
+		t.Errorf("status = %q, %v", out, err)
+	}
+
+	_, port, _ := net.SplitHostPort(addr)
+	for _, bad := range []string{"192.0.2.1:" + port, "127.0.0.1:0"} {
+		if _, _, err := run(t, "", "service", "install", "--listen", bad); err == nil || !strings.Contains(err.Error(), "listen on") {
+			t.Errorf("install on %s: %v", bad, err)
+		}
+		if s, _ := loadServiceSettings(f.home); s.Listen != addr {
+			t.Fatalf("a failed install replaced the address with %s", s.Listen)
+		}
+	}
+
+	mustRun(t, "restarted", "service", "restart")
+	if restarted, err := restartRunningService(t.Context()); !restarted || err != nil || f.restarts != 2 {
+		t.Errorf("restart after an update = %v, %v (%d restarts)", restarted, err, f.restarts)
+	}
+
+	home := f.home
+	t.Setenv("REXY_HOME", t.TempDir())
+	for _, command := range []string{"status", "restart"} {
+		if _, _, err := run(t, "", "service", command); err == nil || !strings.Contains(err.Error(), "REXY_HOME") {
+			t.Errorf("%s from another data directory: %v", command, err)
+		}
+	}
+	if f.restarts != 2 {
+		t.Error("restarted the service of another data directory")
+	}
+	t.Setenv("REXY_HOME", home)
+
+	mustRun(t, "removed", "service", "uninstall")
+	if _, err := os.Stat(config.ServicePath(f.home)); !os.IsNotExist(err) {
+		t.Errorf("the password is still on disk: %v", err)
+	}
+	if restarted, err := restartRunningService(t.Context()); restarted || err != nil {
+		t.Errorf("restart without a service = %v, %v", restarted, err)
+	}
+}

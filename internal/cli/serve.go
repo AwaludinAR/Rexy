@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"sync"
 	"syscall"
@@ -20,15 +22,23 @@ import (
 	"github.com/AwaludinAR/rexy/internal/store"
 )
 
-const gatewayPasswordEnv = "REXY_GATEWAY_PASSWORD"
+const (
+	gatewayPasswordEnv = "REXY_GATEWAY_PASSWORD"
+	defaultListen      = "127.0.0.1:8080"
+)
+
+type serveOptions struct {
+	listen   string
+	password string
+	dns      dnsMode
+	capture  bool
+	quiet    bool
+}
 
 func newServeCmd() *cobra.Command {
 	var (
-		listen    string
-		captureOn bool
-		quiet     bool
-		password  string
-		dns       *dnsMode
+		opts serveOptions
+		dns  *dnsMode
 	)
 	cmd := &cobra.Command{
 		Use:   "serve",
@@ -52,121 +62,139 @@ and ` + providerEndpointEnv + `.`,
   rexy serve --listen 127.0.0.1:8899 --capture`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-
-			home, err := config.Home()
-			if err != nil {
-				return err
+			opts.dns = *dns
+			if opts.password == "" {
+				opts.password = os.Getenv(gatewayPasswordEnv)
 			}
-			st, err := openStore()
-			if err != nil {
-				return err
-			}
-			defer st.Close()
-
-			envChange, err := saveEnvProvider(ctx, st)
-			if err != nil {
-				return err
-			}
-			if envChange != "" && !quiet {
-				fmt.Fprintln(cmd.ErrOrStderr(), envChange)
-			}
-			providers, err := st.Providers(ctx)
-			if err != nil {
-				return err
-			}
-			if len(providers) == 0 {
-				return fmt.Errorf("%w, or set %s", errNoProviders, providerAdapterEnv)
-			}
-			dialers := make(map[string]proxy.Dialer, len(providers))
-			for _, p := range providers {
-				d, err := newDialer(st, p)
-				if err != nil {
-					return err
-				}
-				dialers[p.Name] = dns.wrap(d)
-			}
-			saved, err := st.DefaultProvider(ctx)
-			if err != nil {
-				return err
-			}
-			def := effectiveDefault(providers, saved)
-			if def == "" {
-				return errNoDefaultProvider
-			}
-			if _, ok := dialers[def]; !ok {
-				return fmt.Errorf("default provider %q not found; run: rexy provider use <name>", def)
-			}
-			salt, err := config.LoadOrCreateSalt(config.SaltPath(home))
-			if err != nil {
-				return err
-			}
-
-			if password == "" {
-				password = os.Getenv(gatewayPasswordEnv)
-			}
-			log := newAccessLog(cmd.ErrOrStderr())
-			var observer proxy.Observer
-			var recorder *capture.Recorder
-			if captureOn {
-				recorder = capture.NewRecorder(st, func(err error) {
-					log.note("can't save captured traffic: "+err.Error(), true)
-				})
-				observer = recorder
-			}
-			var onAccess func(proxy.Access)
-			if !quiet {
-				onAccess = log.write
-			}
-			srv := proxy.New(proxy.Config{
-				Salt:            salt,
-				Providers:       dialers,
-				DefaultProvider: def,
-				Password:        password,
-				Sessions:        st,
-				Observer:        observer,
-				OnAccess:        onAccess,
-				OnAcceptError: func(err error) {
-					log.note("can't accept new clients: "+describeError(err), true)
-				},
-			})
-			ln, err := net.Listen("tcp", listen)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "listening on http://%s (capture %s)\n", ln.Addr(), captureLabel(captureOn))
-			if !quiet {
-				printServeHints(cmd.ErrOrStderr(), ln.Addr(), def, len(providers), password != "")
-				if captureOn {
-					fmt.Fprintf(cmd.ErrOrStderr(), "capturing to a %s database; see: rexy flows list, rexy flows clear\n", formatBytes(databaseSize(config.DBPath(home))))
-				}
-				fmt.Fprint(cmd.ErrOrStderr(), "press ctrl+c to stop\n\n")
-			}
-			stopKeepers := startKeepers(ctx, st, providers, func(message string, warning bool) {
-				if warning || !quiet {
-					log.note(message, warning)
-				}
-			})
-			serveErr := srv.Serve(ctx, ln)
-			stopKeepers()
-			if recorder != nil {
-				if cerr := recorder.Close(); cerr != nil && serveErr == nil {
-					serveErr = cerr
-				}
-				if n := recorder.Dropped(); n > 0 {
-					fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d flows were not captured\n", n)
-				}
-			}
-			return serveErr
+			return serve(cmd, opts)
 		},
 	}
-	cmd.Flags().StringVar(&listen, "listen", "127.0.0.1:8080", "listen address")
-	cmd.Flags().BoolVar(&captureOn, "capture", false, "save plain HTTP traffic and HTTPS connection details to the database")
-	cmd.Flags().StringVar(&password, "password", "", "password clients must send (or "+gatewayPasswordEnv+"; any password works if unset)")
+	cmd.Flags().StringVar(&opts.listen, "listen", defaultListen, "listen address")
+	cmd.Flags().BoolVar(&opts.capture, "capture", false, "save plain HTTP traffic and HTTPS connection details to the database")
+	cmd.Flags().StringVar(&opts.password, "password", "", "password clients must send (or "+gatewayPasswordEnv+"; any password works if unset)")
 	dns = addDNSFlag(cmd)
-	cmd.Flags().BoolVar(&quiet, "quiet", false, "print only the listening line and warnings")
+	cmd.Flags().BoolVar(&opts.quiet, "quiet", false, "print only the listening line and warnings")
 	return cmd
+}
+
+func serve(cmd *cobra.Command, opts serveOptions) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	home, err := config.Home()
+	if err != nil {
+		return err
+	}
+	st, err := openStore()
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	envChange, err := saveEnvProvider(ctx, st)
+	if err != nil {
+		return err
+	}
+	if envChange != "" && !opts.quiet {
+		fmt.Fprintln(cmd.ErrOrStderr(), envChange)
+	}
+	providers, def, err := gatewayProviders(ctx, st)
+	if errors.Is(err, errNoProviders) {
+		return fmt.Errorf("%w, or set %s", err, providerAdapterEnv)
+	}
+	if err != nil {
+		return err
+	}
+	dialers := make(map[string]proxy.Dialer, len(providers))
+	for _, p := range providers {
+		d, err := newDialer(st, p)
+		if err != nil {
+			return err
+		}
+		dialers[p.Name] = opts.dns.wrap(d)
+	}
+	salt, err := config.LoadOrCreateSalt(config.SaltPath(home))
+	if err != nil {
+		return err
+	}
+	log := newAccessLog(cmd.ErrOrStderr())
+	var observer proxy.Observer
+	var recorder *capture.Recorder
+	if opts.capture {
+		recorder = capture.NewRecorder(st, func(err error) {
+			log.note("can't save captured traffic: "+err.Error(), true)
+		})
+		observer = recorder
+	}
+	var onAccess func(proxy.Access)
+	if !opts.quiet {
+		onAccess = log.write
+	}
+	srv := proxy.New(proxy.Config{
+		Salt:            salt,
+		Providers:       dialers,
+		DefaultProvider: def,
+		Password:        opts.password,
+		Sessions:        st,
+		Observer:        observer,
+		OnAccess:        onAccess,
+		OnAcceptError: func(err error) {
+			log.note("can't accept new clients: "+describeError(err), true)
+		},
+	})
+	ln, err := net.Listen("tcp", opts.listen)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "listening on http://%s (capture %s)\n", ln.Addr(), captureLabel(opts.capture))
+	if !opts.quiet {
+		printServeHints(cmd.ErrOrStderr(), ln.Addr(), def, len(providers), opts.password != "")
+		if opts.capture {
+			fmt.Fprintf(cmd.ErrOrStderr(), "capturing to a %s database; see: rexy flows list, rexy flows clear\n", formatBytes(databaseSize(config.DBPath(home))))
+		}
+		if isTerminal() {
+			fmt.Fprintln(cmd.ErrOrStderr(), "press ctrl+c to stop")
+		}
+		fmt.Fprintln(cmd.ErrOrStderr())
+	}
+	stopKeepers := startKeepers(ctx, st, providers, func(message string, warning bool) {
+		if warning || !opts.quiet {
+			log.note(message, warning)
+		}
+	})
+	serveErr := srv.Serve(ctx, ln)
+	stopKeepers()
+	if recorder != nil {
+		if cerr := recorder.Close(); cerr != nil && serveErr == nil {
+			serveErr = cerr
+		}
+		if n := recorder.Dropped(); n > 0 {
+			fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d flows were not captured\n", n)
+		}
+	}
+	return serveErr
+}
+
+// gatewayProviders fails if the gateway could not start with what is saved.
+func gatewayProviders(ctx context.Context, st *store.Store) (providers []store.Provider, def string, err error) {
+	if providers, err = st.Providers(ctx); err != nil {
+		return nil, "", err
+	}
+	if len(providers) == 0 {
+		return nil, "", errNoProviders
+	}
+	saved, err := st.DefaultProvider(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	def = effectiveDefault(providers, saved)
+	if def == "" {
+		return nil, "", errNoDefaultProvider
+	}
+	if !slices.ContainsFunc(providers, func(p store.Provider) bool { return p.Name == def }) {
+		return nil, "", fmt.Errorf("default provider %q not found; run: rexy provider use <name>", def)
+	}
+	return providers, def, nil
 }
 
 // startKeepers looks after the pool of each static provider. The returned func
