@@ -24,7 +24,7 @@ const (
 )
 
 func newSessionCmd() *cobra.Command {
-	return newParentCmd("session", "Change the exit of a session", newSessionLinkCmd(), newSessionRotateCmd())
+	return newParentCmd("session", "Change the exit of a session", newSessionLinkCmd(), newSessionRotateCmd(), newSessionSyncCmd())
 }
 
 func newSessionLinkCmd() *cobra.Command {

@@ -161,6 +161,24 @@ Both commands need a running gateway, `http://127.0.0.1:8080` by default. Rotati
 closes the session's open connections. With a small proxy list, the new exit can
 be the same one again.
 
+#### Donut Browser
+
+[Donut Browser](https://github.com/zhom/donutbrowser) needs one proxy per profile.
+Add one with a username such as `country-us_de_jp-sid-shop1-ttl-3600`, and paste
+the link of the session as its change IP link. For the next profile, use another
+`sid` in both. For an `https://` gateway, choose the type `HTTP over TLS`.
+
+Rexy can also do this for all profiles at once:
+
+```sh
+rexy session sync donut country-us --gateway https://proxy.example.com
+```
+
+Turn on the local API in Donut's settings first, and enter its token when Rexy
+asks. Run the command again after you add profiles, or with another username to
+change the proxies it made. `--profile "Shop 1"` limits it to one profile. Profiles
+with a VPN or a proxy of your own are skipped.
+
 ### Another Rexy
 
 A Rexy on another machine can be a provider too. The endpoint is its URL, and the
@@ -230,6 +248,7 @@ Run `rexy <command> --help` for all commands and flags.
 | --- | --- | --- |
 | `REXY_HOME` | Data directory | `~/.rexy` |
 | `REXY_GATEWAY_PASSWORD` | Password clients must send, also used by `rexy connect --gateway` and `rexy session` | none |
+| `REXY_DONUT_TOKEN` | Token of Donut's local API, for `rexy session sync donut` | none |
 | `REXY_PROVIDER_ADAPTER` | Adapter of the provider that `rexy serve` saves as `main` | none |
 | `REXY_PROVIDER_ACCOUNT` | Account of that provider | none |
 | `REXY_PROVIDER_PASSWORD` | Password of that provider, also used by `rexy provider add` | none |
