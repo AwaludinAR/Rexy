@@ -257,7 +257,7 @@ func useProvider(ctx context.Context, cfg *proxy.Config, st *store.Store, spec g
 	}
 	dialer = dns.wrap(dialer)
 	if *dns == dnsExit {
-		conn, err := dialer.Dial(ctx, defaultCheckTarget, spec, localLabel(spec, cfg.Salt))
+		conn, err := dialer.Dial(ctx, defaultCheckTarget, spec.PickCountry(), localLabel(spec, cfg.Salt))
 		if err != nil {
 			return p, fmt.Errorf("provider %q does not work with --dns exit: %s", p.Name, printable(describeError(err)))
 		}
@@ -285,7 +285,7 @@ func useGateway(ctx context.Context, cfg *proxy.Config, rawURL string, spec gram
 	// The provider in the username belongs to the other rexy.
 	dialer := dns.wrap(&rexy.Adapter{Endpoint: endpoint, Provider: spec.Provider})
 	spec.Provider = ""
-	conn, err := dialer.Dial(ctx, defaultCheckTarget, spec, localLabel(spec, cfg.Salt))
+	conn, err := dialer.Dial(ctx, defaultCheckTarget, spec.PickCountry(), localLabel(spec, cfg.Salt))
 	if errors.Is(err, upstream.ErrAuthRejected) {
 		return fmt.Errorf("the gateway rejected the password; set %s or pass --password", gatewayPasswordEnv)
 	}

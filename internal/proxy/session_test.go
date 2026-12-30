@@ -196,7 +196,7 @@ func TestEditedLinkRotatesAnotherSession(t *testing.T) {
 	addr, _ := startSessionProxy(t, d)
 	base := "http://" + addr
 	_, link := askSession(t, http.MethodGet, base+SessionLinkPath, "sid-shop1", "secret")
-	for _, session := range []string{"sid-shop2", "country-us-sid-shop3-ttl-600"} {
+	for _, session := range []string{"sid-shop2", "country-us_de-sid-shop3-ttl-600"} {
 		if status, body := askSession(t, http.MethodGet, base+strings.Replace(link, "sid-shop1", session, 1), "", ""); status != http.StatusOK {
 			t.Fatalf("%s: %d %q", session, status, body)
 		}
@@ -206,6 +206,45 @@ func TestEditedLinkRotatesAnotherSession(t *testing.T) {
 		if got := <-d.sids; (got != sid) != (sid != "shop1") {
 			t.Errorf("%s got sid %q", sid, got)
 		}
+	}
+}
+
+type specDialer struct{ specs chan grammar.Spec }
+
+func (d specDialer) Dial(_ context.Context, _ string, spec grammar.Spec, _ string) (net.Conn, error) {
+	d.specs <- spec
+	client, server := net.Pipe()
+	server.Close()
+	return client, nil
+}
+
+func TestRotatingPicksTheCountryAgain(t *testing.T) {
+	d := specDialer{make(chan grammar.Spec, 1)}
+	addr, entries := startSessionProxy(t, d)
+	go func() {
+		for range entries {
+		}
+	}()
+	base := "http://" + addr
+	_, link := askSession(t, http.MethodGet, base+SessionLinkPath, "sid-shop1", "secret")
+	country := func(user string) string {
+		openSOCKS5(t, addr, user)
+		return (<-d.specs).Country
+	}
+	seen := map[string]bool{}
+	for range 40 {
+		first := country("country-us_de_jp-sid-shop1")
+		if again := country("country-us_de_jp-sid-shop1"); again != first {
+			t.Fatalf("the session moved from %q to %q without a rotation", first, again)
+		}
+		seen[first] = true
+		askSession(t, http.MethodGet, base+link, "", "")
+	}
+	if len(seen) != 3 || !seen["us"] || !seen["de"] || !seen["jp"] {
+		t.Errorf("rotating reached %v, want us, de and jp", seen)
+	}
+	if c := country("country-us_de"); c != "us" && c != "de" {
+		t.Errorf("without a sid the dialer got country %q", c)
 	}
 }
 

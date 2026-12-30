@@ -71,7 +71,7 @@ password can be anything unless you [set one](#configuration).
 | Option | Example | Description |
 | --- | --- | --- |
 | `provider` | `provider-decodo` | Provider to use instead of the default |
-| `country` | `country-us` | Two-letter country code |
+| `country` | `country-us` | Two-letter country code, or several to pick from, as in `country-us_de_jp` |
 | `region` | `region-california` | State or region |
 | `city` | `city-new_york` | City, with underscores for spaces |
 | `asn` | `asn-7922` | Network number |
@@ -135,6 +135,10 @@ default can be short:
 country-us-sid-shop1-ttl-3600
 country-us-sid-shop2-ttl-3600
 ```
+
+With a list of countries, as in `country-us_de_jp-sid-shop1`, rexy picks one for
+the session and keeps it until you rotate the session. Without a `sid`, it picks
+one for each connection.
 
 To give a session a new exit without changing its username:
 

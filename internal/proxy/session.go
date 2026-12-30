@@ -89,7 +89,7 @@ func (c *sessionConn) CloseWrite() error {
 
 func (s *Server) dial(ctx context.Context, dialer Dialer, provider, target string, spec grammar.Spec, label string) (net.Conn, error) {
 	if s.cfg.Sessions == nil || spec.SID == "" {
-		return dialer.Dial(ctx, target, spec, label)
+		return dialer.Dial(ctx, target, spec.PickCountry(), label)
 	}
 	// Joining before the lookup means that a rotation in between closes this
 	// connection instead of missing it.
@@ -99,7 +99,7 @@ func (s *Server) dial(ctx context.Context, dialer Dialer, provider, target strin
 		leave()
 		return nil, err
 	}
-	conn, err := dialer.Dial(ctx, target, spec, label)
+	conn, err := dialer.Dial(ctx, target, spec.PickCountry(), label)
 	if err != nil {
 		leave()
 		return nil, err

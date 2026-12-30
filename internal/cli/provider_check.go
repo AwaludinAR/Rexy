@@ -103,7 +103,7 @@ func checkProvider(ctx context.Context, st *store.Store, p store.Provider, spec 
 		return 0, err
 	}
 	started := time.Now()
-	conn, err := dialer.Dial(ctx, target, spec, localLabel(spec, salt))
+	conn, err := dialer.Dial(ctx, target, spec.PickCountry(), localLabel(spec, salt))
 	if errors.Is(err, upstream.ErrAuthRejected) {
 		return 0, fmt.Errorf("provider %q rejected the login; fix the account or password with: rexy provider add %s", p.Name, p.Name)
 	}

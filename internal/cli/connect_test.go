@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,6 +153,49 @@ func TestConnectThroughAnotherRexy(t *testing.T) {
 	mustRun(t, "disconnected", "disconnect")
 	if _, err := wait(); err != nil {
 		t.Error(err)
+	}
+}
+
+func TestConnectPicksOneOfTheCountries(t *testing.T) {
+	logins := make(chan string, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _, _ := (&http.Request{Header: http.Header{"Authorization": r.Header["Proxy-Authorization"]}}).BasicAuth()
+		logins <- user
+	}))
+	defer srv.Close()
+	for name, args := range map[string][]string{
+		"provider":     {"connect", "country-us_de"},
+		"exit DNS":     {"connect", "country-us_de", "--dns", "exit"},
+		"gateway":      {"connect", "country-us_de", "--gateway", srv.URL},
+		"with session": {"connect", "country-us_de-sid-a"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testStore(t)
+			system := useFakeSystem(t)
+			t.Setenv(gatewayPasswordEnv, "secret")
+			mustRun(t, "added", "provider", "add", "main", "--endpoint", srv.Listener.Addr().String(), "--account", "a", "--password", "b")
+			if name == "exit DNS" {
+				// The fake provider can't look up names, so this ends after the checks.
+				if _, _, err := run(t, "", args...); err == nil {
+					t.Fatal("connect worked without DNS")
+				}
+			} else {
+				addr, wait := startConnect(t, system, args[1:]...)
+				connectStatus(t, addr)
+				mustRun(t, "disconnected", "disconnect")
+				if _, err := wait(); err != nil {
+					t.Error(err)
+				}
+			}
+			if len(logins) < 2 {
+				t.Errorf("only %d logins", len(logins))
+			}
+			for len(logins) > 0 {
+				if login := <-logins; strings.Contains(login, "us_de") || !strings.Contains(login, "country-") {
+					t.Errorf("login = %q, want one country", login)
+				}
+			}
+		})
 	}
 }
 

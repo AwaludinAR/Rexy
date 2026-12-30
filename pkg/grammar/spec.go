@@ -17,16 +17,18 @@ type Network string
 // decides what the values mean.
 type Spec struct {
 	Provider string
-	Country  string
-	Region   string
-	City     string
-	ASN      uint32
-	OS       OS
-	Network  Network
-	Strict   bool
-	SID      string
-	TTL      time.Duration
-	Label    string
+	// Country is one code, or several joined by underscores to pick from.
+	// Adapters only get one.
+	Country string
+	Region  string
+	City    string
+	ASN     uint32
+	OS      OS
+	Network Network
+	Strict  bool
+	SID     string
+	TTL     time.Duration
+	Label   string
 }
 
 // IsZero reports whether the username asked for nothing in particular.
@@ -125,8 +127,8 @@ func Parse(username string) (Spec, error) {
 			s.Provider = v
 		case "country":
 			c := strings.ToLower(val)
-			if len(c) != 2 || !isLowerAlpha(c) {
-				return s, invalid("country", "expected 2-letter code, got %q", val)
+			if !isCountryList(c) {
+				return s, invalid("country", "expected 2-letter codes such as us or us_de, got %q", val)
 			}
 			s.Country = c
 		case "region":
@@ -183,6 +185,9 @@ func Parse(username string) (Spec, error) {
 		default:
 			return s, invalid("username", "unknown key %q", parts[i])
 		}
+	}
+	if s.hasCountryList() && (s.Region != "" || s.City != "") {
+		return s, invalid("country", "region and city need a single country")
 	}
 	return s, nil
 }
