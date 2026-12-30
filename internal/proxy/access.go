@@ -11,11 +11,13 @@ import (
 type Access struct {
 	StartedAt time.Time
 	Duration  time.Duration
-	Method    string
+	// Method is "SOCKS5" for a SOCKS5 tunnel.
+	Method string
 	// Target comes straight from the client, so treat it as untrusted.
 	Target   string
 	Provider string
-	// Status is the code the client got back.
+	// Status is the code the client got back. SOCKS5 has its own codes, so there
+	// it is the status an HTTP client would have got.
 	Status    int
 	BytesUp   int64
 	BytesDown int64

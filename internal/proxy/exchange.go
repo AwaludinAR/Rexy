@@ -27,7 +27,7 @@ type Exchange struct {
 	ResBytes     int64
 }
 
-// Tunnel is one CONNECT tunnel. Its TLS details come from the unencrypted part
+// Tunnel is one CONNECT or SOCKS5 tunnel. Its TLS details come from the unencrypted part
 // of the handshake; the payload is never read.
 type Tunnel struct {
 	StartedAt  time.Time

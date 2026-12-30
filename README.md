@@ -11,11 +11,12 @@ the proxy username, and manage credentials in one place.
 ```sh
 curl -x http://country-us:x@127.0.0.1:8080 https://example.com
 curl -x http://provider-decodo-country-de-sid-cart1:x@127.0.0.1:8080 https://example.com
+curl -x socks5h://country-us:x@127.0.0.1:8080 https://example.com
 ```
 
 ## Features
 
-- Works with any client that supports an HTTP proxy
+- Works with any client that supports an HTTP or SOCKS5 proxy
 - Target by country, region, city or ASN, with sticky sessions
 - Built-in support for Shifter and Decodo
 - HTTP and SOCKS5 proxy lists with health checks and automatic failover
@@ -119,8 +120,8 @@ rexy flows show 42
 rexy flows clear --older-than 7d
 ```
 
-Plain HTTP is recorded in full. HTTPS is not decrypted; only connection
-metadata is recorded.
+Plain HTTP is recorded in full, unless the client uses SOCKS5. HTTPS is not
+decrypted; only connection metadata is recorded.
 
 Run `rexy <command> --help` for all commands and flags.
 

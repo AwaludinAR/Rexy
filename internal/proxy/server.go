@@ -36,6 +36,8 @@ type Config struct {
 	OnAccess func(Access)
 }
 
+const clientReadTimeout = 60 * time.Second
+
 type Server struct {
 	cfg Config
 
@@ -78,8 +80,15 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 func (s *Server) handle(ctx context.Context, client net.Conn) {
 	defer client.Close()
 	br := bufio.NewReaderSize(client, 32*1024)
+	client.SetReadDeadline(time.Now().Add(clientReadTimeout))
+	if first, err := br.Peek(1); err != nil {
+		return
+	} else if first[0] == socks5Version {
+		s.handleSOCKS5(ctx, client, br)
+		return
+	}
 	for {
-		client.SetReadDeadline(time.Now().Add(60 * time.Second))
+		client.SetReadDeadline(time.Now().Add(clientReadTimeout))
 		req, err := http.ReadRequest(br)
 		if err != nil {
 			return
@@ -105,11 +114,17 @@ type statusError struct {
 
 func (e *statusError) Error() string { return e.msg }
 
-func (s *Server) resolve(client net.Conn, req *http.Request) (grammar.Spec, string, string, Dialer, error) {
+var errNoCredentials = &statusError{code: http.StatusProxyAuthRequired, msg: "proxy authentication required"}
+
+func (s *Server) resolveRequest(client net.Conn, req *http.Request) (grammar.Spec, string, string, Dialer, error) {
 	user, password, ok := basicAuth(req.Header.Get("Proxy-Authorization"))
 	if !ok {
-		return grammar.Spec{}, "", "", nil, &statusError{code: http.StatusProxyAuthRequired, msg: "proxy authentication required"}
+		return grammar.Spec{}, "", "", nil, errNoCredentials
 	}
+	return s.resolve(client, user, password)
+}
+
+func (s *Server) resolve(client net.Conn, user, password string) (grammar.Spec, string, string, Dialer, error) {
 	if s.cfg.Password != "" && subtle.ConstantTimeCompare([]byte(password), []byte(s.cfg.Password)) != 1 {
 		return grammar.Spec{}, "", "", nil, &statusError{code: http.StatusProxyAuthRequired, msg: "wrong proxy password"}
 	}
@@ -144,14 +159,13 @@ func dialError(err error) *statusError {
 }
 
 func (s *Server) handleConnect(ctx context.Context, client net.Conn, req *http.Request, br *bufio.Reader) {
-	started := time.Now()
-	access := &Access{StartedAt: started, Method: req.Method, Target: req.Host}
+	access := &Access{StartedAt: time.Now(), Method: req.Method, Target: req.Host}
 	defer s.reportAccess(access)
 	fail := func(err error) {
 		access.fail(err)
 		writeError(client, err)
 	}
-	spec, label, providerName, dialer, err := s.resolve(client, req)
+	spec, label, providerName, dialer, err := s.resolveRequest(client, req)
 	access.Provider = providerName
 	if err != nil {
 		fail(err)
@@ -175,28 +189,31 @@ func (s *Server) handleConnect(ctx context.Context, client net.Conn, req *http.R
 		access.Err = err
 		return
 	}
+	s.relay(client, br, up, access, label)
+}
+
+// relay copies bytes both ways until the tunnel closes, then reports it.
+func (s *Server) relay(client net.Conn, br *bufio.Reader, up net.Conn, access *Access, label string) {
 	observer := s.cfg.Observer
 	if observer == nil {
 		access.BytesUp, access.BytesDown = pipeSniff(client, br, up, nil, nil)
 		return
 	}
 	upSniff, downSniff := newClientSniffer(), newServerSniffer()
-	bytesUp, bytesDown := pipeSniff(client, br, up, upSniff, downSniff)
+	access.BytesUp, access.BytesDown = pipeSniff(client, br, up, upSniff, downSniff)
 
-	access.BytesUp, access.BytesDown = bytesUp, bytesDown
-
-	host, port := splitTarget(target)
+	host, port := splitTarget(access.Target)
 	alpn := downSniff.server.ALPN
 	if alpn == "" {
 		alpn = upSniff.client.ALPN
 	}
 	observer.Tunnel(Tunnel{
-		StartedAt:  started,
-		Duration:   time.Since(started),
-		Provider:   providerName,
+		StartedAt:  access.StartedAt,
+		Duration:   time.Since(access.StartedAt),
+		Provider:   access.Provider,
 		Label:      label,
 		ClientIP:   clientIdentity(client),
-		Target:     target,
+		Target:     access.Target,
 		Host:       host,
 		Port:       port,
 		SNI:        upSniff.client.SNI,
@@ -205,8 +222,8 @@ func (s *Server) handleConnect(ctx context.Context, client net.Conn, req *http.R
 		Cipher:     cipherName(downSniff.server.Cipher),
 		JA3:        upSniff.client.JA3,
 		JA3Hash:    upSniff.client.JA3Hash,
-		BytesUp:    bytesUp,
-		BytesDown:  bytesDown,
+		BytesUp:    access.BytesUp,
+		BytesDown:  access.BytesDown,
 	})
 }
 
@@ -227,7 +244,7 @@ func (s *Server) handlePlain(ctx context.Context, client net.Conn, req *http.Req
 		access.fail(err)
 		writeError(client, err)
 	}
-	spec, label, providerName, dialer, err := s.resolve(client, req)
+	spec, label, providerName, dialer, err := s.resolveRequest(client, req)
 	access.Provider = providerName
 	if err != nil {
 		fail(err)
