@@ -1,6 +1,7 @@
 package sysproxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -83,6 +84,11 @@ func (windowsProxy) Use(addr string, bypass []string) error {
 	s.Server = addr
 	s.Bypass = strings.Join(slices.Concat(localNetworks, bypass), ";")
 	return setProxy(s)
+}
+
+func (w windowsProxy) Matches(settings json.RawMessage) (bool, error) {
+	now, err := w.Read()
+	return bytes.Equal(now, settings), err
 }
 
 func (windowsProxy) Restore(settings json.RawMessage) error {

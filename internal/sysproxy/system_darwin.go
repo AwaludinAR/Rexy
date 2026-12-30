@@ -5,15 +5,30 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"reflect"
 	"slices"
 	"strings"
 )
 
 var localNetworks = []string{"localhost", "*.local", "127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16"}
 
-type macOS struct{ run runFunc }
+type macOS struct {
+	run runFunc
+	// elevate starts a helper when macOS insists on an administrator password.
+	elevate func() (*helper, error)
+	helper  *helper
+}
 
-func Host() System { return macOS{run: runCommand} }
+var errNeedsAdmin = errors.New("macOS only lets an administrator change the system proxy")
+
+func Host() System {
+	m := &macOS{run: runCommand}
+	if os.Geteuid() != 0 {
+		m.elevate = startHelper
+	}
+	return m
+}
 
 type macProxy struct {
 	Enabled bool   `json:"enabled"`
@@ -30,7 +45,7 @@ type macService struct {
 	BypassHosts []string `json:"bypass_hosts"`
 }
 
-func (m macOS) Read() (json.RawMessage, error) {
+func (m *macOS) Read() (json.RawMessage, error) {
 	services, err := m.services()
 	if err != nil {
 		return nil, err
@@ -38,9 +53,79 @@ func (m macOS) Read() (json.RawMessage, error) {
 	return json.Marshal(services)
 }
 
-// Use changes every network service, so that switching from Wi-Fi to a cable
+func (m *macOS) Use(addr string, bypass []string) error {
+	if m.helper == nil {
+		if err := m.use(addr, bypass); !errors.Is(err, errNeedsAdmin) {
+			return err
+		}
+	}
+	return m.ask(helperRequest{Addr: addr, Bypass: bypass})
+}
+
+func (m *macOS) Restore(settings json.RawMessage) error {
+	if m.helper == nil {
+		if err := m.restore(settings); !errors.Is(err, errNeedsAdmin) {
+			return err
+		}
+	}
+	if err := m.ask(helperRequest{Settings: settings}); err != nil {
+		return err
+	}
+	m.helper.close()
+	m.helper = nil
+	return nil
+}
+
+// ask starts a new helper if the last one is gone.
+func (m *macOS) ask(req helperRequest) error {
+	if m.helper != nil {
+		err := m.helper.do(req)
+		if !errors.Is(err, errHelperGone) {
+			return err
+		}
+		m.helper.close()
+		m.helper = nil
+	}
+	if m.elevate == nil {
+		return errNeedsAdmin
+	}
+	h, err := m.elevate()
+	if err != nil {
+		return err
+	}
+	err = h.do(req)
+	if errors.Is(err, errHelperGone) {
+		h.close()
+		return errNeedsAdmin
+	}
+	m.helper = h
+	return err
+}
+
+// Matches ignores an address that is turned off and was empty before, because
+// restore can't clear it.
+func (m *macOS) Matches(settings json.RawMessage) (bool, error) {
+	var old []macService
+	if err := json.Unmarshal(settings, &old); err != nil {
+		return false, err
+	}
+	now, err := m.services()
+	if err != nil || len(now) != len(old) {
+		return false, err
+	}
+	for i := range now {
+		for _, p := range []struct{ now, old *macProxy }{{&now[i].HTTP, &old[i].HTTP}, {&now[i].HTTPS, &old[i].HTTPS}} {
+			if !p.now.Enabled && !p.old.Enabled && p.old.Server == "" {
+				*p.now = *p.old
+			}
+		}
+	}
+	return reflect.DeepEqual(now, old), nil
+}
+
+// use changes every network service, so that switching from Wi-Fi to a cable
 // does not leave the proxy.
-func (m macOS) Use(addr string, bypass []string) error {
+func (m *macOS) use(addr string, bypass []string) error {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err
@@ -74,8 +159,8 @@ func (m macOS) Use(addr string, bypass []string) error {
 	return nil
 }
 
-// Restore goes on after a failure, so one service can't hold up the others.
-func (m macOS) Restore(settings json.RawMessage) error {
+// restore goes on after a failure, so one service can't hold up the others.
+func (m *macOS) restore(settings json.RawMessage) error {
 	var services []macService
 	if err := json.Unmarshal(settings, &services); err != nil {
 		return err
@@ -120,7 +205,7 @@ func restoreMacProxy(kind, service string, p macProxy) [][]string {
 	return steps
 }
 
-func (m macOS) set(steps [][]string) error {
+func (m *macOS) set(steps [][]string) error {
 	for _, args := range steps {
 		if _, err := m.networksetup(args...); err != nil {
 			return err
@@ -129,7 +214,7 @@ func (m macOS) set(steps [][]string) error {
 	return nil
 }
 
-func (m macOS) services() ([]macService, error) {
+func (m *macOS) services() ([]macService, error) {
 	names, _, err := m.serviceNames()
 	if err != nil {
 		return nil, err
@@ -169,7 +254,7 @@ func (m macOS) services() ([]macService, error) {
 
 // serviceNames skips the first line, which explains that an asterisk marks a
 // disabled service.
-func (m macOS) serviceNames() (enabled, disabled []string, err error) {
+func (m *macOS) serviceNames() (enabled, disabled []string, err error) {
 	out, err := m.networksetup("-listallnetworkservices")
 	if err != nil {
 		return nil, nil, err
@@ -184,7 +269,7 @@ func (m macOS) serviceNames() (enabled, disabled []string, err error) {
 	return enabled, disabled, nil
 }
 
-func (m macOS) proxy(flag, service string) (macProxy, error) {
+func (m *macOS) proxy(flag, service string) (macProxy, error) {
 	var p macProxy
 	out, err := m.networksetup(flag, service)
 	if err != nil {
@@ -209,9 +294,12 @@ func (m macOS) proxy(flag, service string) (macProxy, error) {
 }
 
 // networksetup also reports some errors with exit code 0.
-func (m macOS) networksetup(args ...string) (string, error) {
+func (m *macOS) networksetup(args ...string) (string, error) {
 	out, err := m.run("/usr/sbin/networksetup", args...)
 	if err != nil {
+		if strings.Contains(err.Error(), "requires admin privileges") {
+			return "", errNeedsAdmin
+		}
 		return "", err
 	}
 	if strings.Contains(out, "** Error") {

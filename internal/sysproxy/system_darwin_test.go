@@ -62,7 +62,7 @@ func newFakeNetworksetup() fakeNetworksetup {
 func TestMacOSRestoresEverything(t *testing.T) {
 	f := newFakeNetworksetup()
 	before := maps.Clone(f)
-	m := macOS{run: f.run}
+	m := &macOS{run: f.run}
 	settings, err := m.Read()
 	if err != nil {
 		t.Fatal(err)
@@ -96,14 +96,14 @@ func TestMacOSRestoresEverything(t *testing.T) {
 func TestMacOSRefusesAProxyWithALogin(t *testing.T) {
 	f := newFakeNetworksetup()
 	f["-getwebproxyWi-Fi"] = "Enabled: Yes\nServer: 192.0.2.3\nPort: 3000\nAuthenticated Proxy Enabled: 1"
-	if _, err := (macOS{run: f.run}).Read(); err == nil || !strings.Contains(err.Error(), "has a login") {
+	if _, err := (&macOS{run: f.run}).Read(); err == nil || !strings.Contains(err.Error(), "has a login") {
 		t.Fatalf("Read = %v", err)
 	}
 }
 
 func TestMacOSRestoresTheOthersWhenOneFails(t *testing.T) {
 	f := newFakeNetworksetup()
-	m := macOS{run: f.run}
+	m := &macOS{run: f.run}
 	settings, err := m.Read()
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestMacOSRestoresTheOthersWhenOneFails(t *testing.T) {
 
 func TestMacOSRestoresAServiceThatWasDisabled(t *testing.T) {
 	f := newFakeNetworksetup()
-	m := macOS{run: f.run}
+	m := &macOS{run: f.run}
 	settings, err := m.Read()
 	if err != nil {
 		t.Fatal(err)
@@ -144,5 +144,63 @@ func TestMacOSRestoresAServiceThatWasDisabled(t *testing.T) {
 	}
 	if got := f["-getwebproxyWi-Fi"]; strings.Contains(got, "127.0.0.1") {
 		t.Errorf("Wi-Fi = %q", got)
+	}
+}
+
+func TestMacOSAsksForAdminOnce(t *testing.T) {
+	f := newFakeNetworksetup()
+	before := maps.Clone(f)
+	started := 0
+	m := &macOS{
+		run: func(name string, args ...string) (string, error) {
+			if strings.HasPrefix(args[0], "-set") {
+				return "", errors.New("exit status 14: ** Error: Command requires admin privileges.")
+			}
+			return f.run(name, args...)
+		},
+		elevate: func() (*helper, error) {
+			started++
+			h, _ := startTestHelper(&macOS{run: f.run})
+			return h, nil
+		},
+	}
+	settings, err := m.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done, err := m.Matches(settings); err != nil || !done || started != 0 {
+		t.Fatalf("Matches = %v, %v after %d helpers", done, err, started)
+	}
+	if err := m.Use("127.0.0.1:18081", nil); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := m.Matches(settings); err != nil || done {
+		t.Fatalf("Matches while in use = %v, %v", done, err)
+	}
+	if err := m.Restore(settings); err != nil {
+		t.Fatal(err)
+	}
+	if started != 1 || !maps.Equal(f, before) {
+		t.Errorf("%d helpers, settings = %v", started, f)
+	}
+	m.elevate = nil
+	if err := m.Use("127.0.0.1:18081", nil); !errors.Is(err, errNeedsAdmin) {
+		t.Errorf("without a helper: err = %v", err)
+	}
+}
+
+func TestMacOSMatchesALeftoverAddress(t *testing.T) {
+	f := newFakeNetworksetup()
+	f["-getwebproxyWi-Fi"] = "Enabled: No\nServer: \nPort: 0\nAuthenticated Proxy Enabled: 0"
+	m := &macOS{run: f.run}
+	settings, err := m.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(m.Use("127.0.0.1:18081", nil), m.Restore(settings)); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := m.Matches(settings); err != nil || !done {
+		t.Fatalf("Matches = %v, %v", done, err)
 	}
 }

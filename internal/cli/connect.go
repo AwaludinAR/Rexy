@@ -44,6 +44,9 @@ Browsers and most desktop apps follow the system proxy. Many terminal programs
 and games do not, and neither does UDP, so this does not hide your address from
 everything. Local networks are always reached directly.
 
+If macOS wants an administrator password for this, sudo asks for it. Only a small
+helper that changes the proxy settings then runs as root.
+
 With --gateway, the traffic goes to a rexy that runs elsewhere, and this computer
 needs no provider of its own.
 
@@ -169,7 +172,7 @@ connect that is still running.`,
 			if err != nil {
 				return err
 			}
-			if err := system.Restore(); errors.Is(err, sysproxy.ErrNotInUse) {
+			if err := system.Disconnect(); errors.Is(err, sysproxy.ErrNotInUse) {
 				fmt.Fprintln(cmd.OutOrStdout(), "not connected")
 				return nil
 			} else if err != nil {
@@ -177,6 +180,25 @@ connect that is still running.`,
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "disconnected")
 			return nil
+		},
+	}
+}
+
+// newSystemProxyHelperCmd is what sudo runs. It outlives ctrl+c and a closed
+// terminal, because it has to restore the settings after rexy is gone.
+func newSystemProxyHelperCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:    sysproxy.HelperCommand,
+		Short:  "Change the system proxy as root for rexy connect",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			// Without root it would start a helper of its own, and so on.
+			if os.Geteuid() != 0 {
+				return errors.New("this command is for rexy connect and needs root")
+			}
+			signal.Ignore(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE)
+			return sysproxy.ServeHelper(hostSystem(), cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
 }
@@ -201,7 +223,7 @@ func waitForDisconnect(ctx context.Context, system *sysproxy.Manager, addr strin
 			served <- err
 			return err
 		case <-tick.C:
-			if !system.Uses(addr) {
+			if system.StopRequested() || !system.Uses(addr) {
 				return nil
 			}
 		}

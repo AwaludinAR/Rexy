@@ -1,6 +1,7 @@
 package sysproxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,6 +85,11 @@ func (g gnome) Use(addr string, bypass []string) error {
 		return errors.New("GNOME did not keep the proxy settings; run this inside a desktop session")
 	}
 	return nil
+}
+
+func (g gnome) Matches(settings json.RawMessage) (bool, error) {
+	now, err := g.Read()
+	return bytes.Equal(now, settings), err
 }
 
 func (g gnome) Restore(settings json.RawMessage) error {

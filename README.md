@@ -140,8 +140,10 @@ needs no provider of its own:
 rexy connect country-us --gateway https://proxy.example.com
 ```
 
-Local networks are reached directly, and `--bypass` adds more hosts. If Rexy was
-killed before it could restore the settings, run `rexy disconnect`.
+Local networks are reached directly, and `--bypass` adds more hosts. If macOS
+requires an administrator password, `sudo` asks for it.
+
+If Rexy was killed before it could restore the settings, run `rexy disconnect`.
 
 > [!NOTE]
 > Only programs that follow the system proxy are affected. Many terminal programs

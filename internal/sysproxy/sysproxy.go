@@ -24,6 +24,8 @@ type System interface {
 	// Use sends HTTP and HTTPS to addr, except for bypass and local networks.
 	Use(addr string, bypass []string) error
 	Restore(settings json.RawMessage) error
+	// Matches reports whether there is nothing left to restore.
+	Matches(settings json.RawMessage) (bool, error)
 }
 
 // Manager keeps the old settings in a file, so that they survive a crash.
@@ -40,6 +42,7 @@ type saved struct {
 // Use fails with ErrInUse while another rexy is in charge. It restores what a
 // crashed one left behind first, or its address would be saved as the old one.
 func (m *Manager) Use(addr string, bypass []string) error {
+	os.Remove(m.stopPath())
 	if old, err := m.load(); err == nil {
 		if answers(old.Addr) {
 			return ErrInUse
@@ -69,15 +72,48 @@ func (m *Manager) Restore() error {
 	if err != nil {
 		return err
 	}
-	if err := m.System.Restore(old.Settings); err != nil {
-		return fmt.Errorf("restore the system proxy: %w", err)
+	// Changing nothing may still need an administrator password.
+	if done, err := m.System.Matches(old.Settings); err != nil || !done {
+		if err := m.System.Restore(old.Settings); err != nil {
+			return fmt.Errorf("restore the system proxy: %w", err)
+		}
 	}
+	os.Remove(m.stopPath())
 	// Another rexy may have restored the same settings in the meantime.
 	if err := os.Remove(m.Path); !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
+
+// Disconnect lets a running rexy restore the settings, because it may already
+// have the rights. If none answers in time, it restores them itself.
+func (m *Manager) Disconnect() error {
+	old, err := m.load()
+	if err != nil {
+		return err
+	}
+	if answers(old.Addr) {
+		if err := os.WriteFile(m.stopPath(), nil, 0o600); err != nil {
+			return err
+		}
+		for range 100 {
+			time.Sleep(100 * time.Millisecond)
+			if _, err := m.load(); errors.Is(err, ErrNotInUse) {
+				return nil
+			}
+		}
+	}
+	return m.Restore()
+}
+
+// StopRequested reports whether Disconnect waits for this rexy.
+func (m *Manager) StopRequested() bool {
+	_, err := os.Stat(m.stopPath())
+	return err == nil
+}
+
+func (m *Manager) stopPath() string { return m.Path + ".stop" }
 
 // Uses reports whether the system proxy still belongs to addr. A file that
 // can't be read counts as yes, or the caller would leave without restoring.

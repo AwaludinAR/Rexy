@@ -34,6 +34,11 @@ func (f *fakeSystem) Use(addr string, bypass []string) error {
 	return nil
 }
 
+func (f *fakeSystem) Matches(settings json.RawMessage) (bool, error) {
+	now, err := f.Read()
+	return string(now) == string(settings), err
+}
+
 func (f *fakeSystem) Restore(settings json.RawMessage) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

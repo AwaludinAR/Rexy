@@ -28,6 +28,21 @@ jobs:
         run: go test -v -run TestHost ./internal/sysproxy
         env:
           REXY_TEST_SYSTEM_PROXY: "1"
+      - name: Change it when macOS wants an administrator password
+        if: runner.os == 'macOS'
+        run: |
+          for right in system.preferences system.preferences.network; do
+            security authorizationdb read "$right" > right.plist
+            plutil -replace shared -bool false right.plist
+            sudo security authorizationdb write "$right" < right.plist
+          done
+          if networksetup -setproxyautodiscovery Ethernet off; then
+            echo "macOS did not ask for administrator rights"
+            exit 1
+          fi
+          go test -count=1 -v -run TestHost ./internal/sysproxy
+        env:
+          REXY_TEST_SYSTEM_PROXY: "1"
 
   lint:
     runs-on: ubuntu-latest
