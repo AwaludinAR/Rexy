@@ -179,6 +179,24 @@ asks. Run the command again after you add profiles, or with another username to
 change the proxies it made. `--profile "Shop 1"` limits it to one profile. Profiles
 with a VPN or a proxy of your own are skipped.
 
+#### Moltskin
+
+[Moltskin](https://github.com/yushui2022/Moltskin-Browser) works the same way, with
+the link as the refresh URL of the proxy:
+
+```sh
+rexy session sync moltskin country-us --gateway https://proxy.example.com
+```
+
+Moltskin must be open. Rexy reads its API token from Moltskin's data folder on
+this computer, so you don't have to enter one. Moltskin refuses refresh URLs on
+local and private addresses. With such a gateway each profile still gets its own
+exit, and `rexy session rotate` changes it.
+
+Moltskin does not reveal proxy passwords, so each sync writes the proxies of closed
+profiles again. If Moltskin only opens profiles whose proxy passed its check, check
+them again afterwards.
+
 ### Another Rexy
 
 A Rexy on another machine can be a provider too. The endpoint is its URL, and the
@@ -249,6 +267,7 @@ Run `rexy <command> --help` for all commands and flags.
 | `REXY_HOME` | Data directory | `~/.rexy` |
 | `REXY_GATEWAY_PASSWORD` | Password clients must send, also used by `rexy connect --gateway` and `rexy session` | none |
 | `REXY_DONUT_TOKEN` | Token of Donut's local API, for `rexy session sync donut` | none |
+| `REXY_MOLTSKIN_TOKEN` | Token of Moltskin's API, for `rexy session sync moltskin` | read from Moltskin's data folder |
 | `REXY_PROVIDER_ADAPTER` | Adapter of the provider that `rexy serve` saves as `main` | none |
 | `REXY_PROVIDER_ACCOUNT` | Account of that provider | none |
 | `REXY_PROVIDER_PASSWORD` | Password of that provider, also used by `rexy provider add` | none |

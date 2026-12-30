@@ -1,62 +1,44 @@
-// Package donut gives each profile of Donut Browser its own proxy through
-// Donut's local API.
+// Package donut talks to the local API of Donut Browser.
 package donut
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
+
+	"github.com/AwaludinAR/rexy/internal/profilesync"
+	"github.com/AwaludinAR/rexy/pkg/upstream"
 )
 
 const (
 	DefaultURL = "http://127.0.0.1:10108"
+	SIDPrefix  = "donut_"
 
-	requestTimeout  = 30 * time.Second
-	maxResponseSize = 32 << 20
-	maxErrorSize    = 300
+	keyLen = 12
 )
 
-var (
-	ErrUnreachable   = errors.New("can't reach Donut")
-	ErrTokenRejected = errors.New("Donut rejected the token")
-)
-
+// Client implements profilesync.App.
 type Client struct {
-	URL   string
-	Token string
+	profilesync.Client
 }
 
-type Profile struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	ProxyID   string `json:"proxy_id"`
-	VPNID     string `json:"vpn_id"`
-	Running   bool   `json:"is_running"`
-	Temporary bool   `json:"temporary"`
-}
+// Donut's "https" does not encrypt the connection to the proxy.
+const (
+	typeHTTP        = "http"
+	typeHTTPLabel   = "https"
+	typeHTTPOverTLS = "httpstls"
+)
 
-type Proxy struct {
+type proxy struct {
 	ID          string        `json:"id,omitempty"`
 	Name        string        `json:"name,omitempty"`
-	Settings    ProxySettings `json:"proxy_settings"`
+	Settings    proxySettings `json:"proxy_settings"`
 	RotationURL string        `json:"rotation_url"`
 }
 
-// Values of ProxySettings.Type. Donut's own "https" does not encrypt the
-// connection to the proxy.
-const (
-	TypeHTTP        = "http"
-	TypeHTTPOverTLS = "httpstls"
-)
-
-type ProxySettings struct {
+type proxySettings struct {
 	Type     string `json:"proxy_type"`
 	Host     string `json:"host"`
 	Port     uint16 `json:"port"`
@@ -64,34 +46,84 @@ type ProxySettings struct {
 	Password string `json:"password"`
 }
 
-func (c *Client) Profiles(ctx context.Context) ([]Profile, error) {
-	var out struct {
-		Profiles []Profile `json:"profiles"`
+func (c *Client) Profiles(ctx context.Context) ([]profilesync.Profile, error) {
+	var in struct {
+		Profiles []struct {
+			ID        string `json:"id"`
+			Name      string `json:"name"`
+			ProxyID   string `json:"proxy_id"`
+			VPNID     string `json:"vpn_id"`
+			Running   bool   `json:"is_running"`
+			Temporary bool   `json:"temporary"`
+		} `json:"profiles"`
 	}
-	err := c.call(ctx, http.MethodGet, "/v1/profiles", nil, &out)
-	return out.Profiles, err
+	if err := c.Call(ctx, http.MethodGet, "/v1/profiles", nil, &in); err != nil {
+		return nil, err
+	}
+	out := make([]profilesync.Profile, len(in.Profiles))
+	for i, p := range in.Profiles {
+		// The ids are random UUIDs, so their start is unique enough.
+		key := strings.ReplaceAll(p.ID, "-", "")
+		out[i] = profilesync.Profile{ID: p.ID, Name: p.Name, Key: key[:min(len(key), keyLen)], ProxyID: p.ProxyID, Running: p.Running}
+		switch {
+		case p.Temporary:
+			out[i].SkipReason = "temporary"
+		case p.VPNID != "":
+			out[i].SkipReason = "uses a VPN"
+		}
+	}
+	return out, nil
 }
 
-func (c *Client) Proxies(ctx context.Context) ([]Proxy, error) {
-	var out []Proxy
-	err := c.call(ctx, http.MethodGet, "/v1/proxies", nil, &out)
-	return out, err
+func (c *Client) Proxies(ctx context.Context) ([]profilesync.Proxy, error) {
+	var in []proxy
+	if err := c.Call(ctx, http.MethodGet, "/v1/proxies", nil, &in); err != nil {
+		return nil, err
+	}
+	out := make([]profilesync.Proxy, len(in))
+	for i, p := range in {
+		protocol := p.Settings.Type
+		switch protocol {
+		case typeHTTPOverTLS:
+			protocol = upstream.HTTPS
+		case typeHTTPLabel:
+			protocol = upstream.HTTP
+		}
+		out[i] = profilesync.Proxy{ID: p.ID, Name: p.Name, Settings: profilesync.ProxySettings{
+			Protocol:    protocol,
+			Host:        p.Settings.Host,
+			Port:        p.Settings.Port,
+			Username:    p.Settings.Username,
+			Password:    p.Settings.Password,
+			RotationURL: p.RotationURL,
+		}}
+	}
+	return out, nil
 }
 
-func (c *Client) CreateProxy(ctx context.Context, p Proxy) (id string, err error) {
-	var out Proxy
-	err = c.call(ctx, http.MethodPost, "/v1/proxies", p, &out)
+func (c *Client) CreateProxy(ctx context.Context, p profilesync.Proxy) (id string, err error) {
+	var out proxy
+	err = c.Call(ctx, http.MethodPost, "/v1/proxies", fromSettings(p.Name, p.Settings), &out)
 	if err == nil && out.ID == "" {
 		err = errors.New("Donut returned a proxy without an id")
 	}
 	return out.ID, err
 }
 
-// UpdateProxy leaves the name alone if p has none.
-func (c *Client) UpdateProxy(ctx context.Context, p Proxy) error {
-	id := p.ID
-	p.ID = ""
-	return c.call(ctx, http.MethodPut, "/v1/proxies/"+url.PathEscape(id), p, nil)
+func (c *Client) UpdateProxy(ctx context.Context, p profilesync.Proxy) error {
+	return c.Call(ctx, http.MethodPut, "/v1/proxies/"+url.PathEscape(p.ID), fromSettings("", p.Settings), nil)
+}
+
+func fromSettings(name string, s profilesync.ProxySettings) proxy {
+	kind := typeHTTP
+	if s.Protocol == upstream.HTTPS {
+		kind = typeHTTPOverTLS
+	}
+	return proxy{
+		Name:        name,
+		Settings:    proxySettings{Type: kind, Host: s.Host, Port: s.Port, Username: s.Username, Password: s.Password},
+		RotationURL: s.RotationURL,
+	}
 }
 
 func (c *Client) AssignProxy(ctx context.Context, profileID, proxyID string) error {
@@ -108,69 +140,14 @@ func (c *Client) AssignProxy(ctx context.Context, profileID, proxyID string) err
 			Error string `json:"error"`
 		} `json:"results"`
 	}
-	if err := c.call(ctx, http.MethodPost, "/v1/profiles/distribute-proxies", in, &out); err != nil {
+	if err := c.Call(ctx, http.MethodPost, "/v1/profiles/distribute-proxies", in, &out); err != nil {
 		return err
 	}
 	if len(out.Results) != 1 {
 		return errors.New("Donut did not say whether it assigned the proxy")
 	}
 	if !out.Results[0].OK {
-		return errors.New(errorCode(out.Results[0].Error))
+		return errors.New(profilesync.ErrorCode(out.Results[0].Error))
 	}
 	return nil
-}
-
-func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
-	defer cancel()
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return err
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.URL, "/")+path, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	if in != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	// A proxy from the environment must not see the token.
-	resp, err := (&http.Transport{DisableKeepAlives: true}).RoundTrip(req)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrUnreachable, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized {
-		return ErrTokenRejected
-	}
-	if resp.StatusCode != http.StatusOK {
-		text, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorSize))
-		return fmt.Errorf("Donut answered %d: %s", resp.StatusCode, errorCode(string(text)))
-	}
-	if out == nil {
-		return nil
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(out); err != nil {
-		return fmt.Errorf("can't read Donut's answer: %w", err)
-	}
-	return nil
-}
-
-// errorCode shortens errors that Donut sends as {"code": "PROFILE_RUNNING"}.
-func errorCode(text string) string {
-	var coded struct {
-		Code string `json:"code"`
-	}
-	if json.Unmarshal([]byte(text), &coded) == nil && coded.Code != "" {
-		return coded.Code
-	}
-	if text = strings.TrimSpace(text); text == "" {
-		return "no reason given"
-	}
-	return text
 }

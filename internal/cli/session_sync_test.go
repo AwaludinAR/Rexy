@@ -11,22 +11,44 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/AwaludinAR/rexy/internal/donut"
 	"github.com/AwaludinAR/rexy/internal/proxy"
 	"github.com/AwaludinAR/rexy/internal/store"
 	"github.com/AwaludinAR/rexy/pkg/grammar"
 )
 
+type donutProfile struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	ProxyID string `json:"proxy_id"`
+	VPNID   string `json:"vpn_id"`
+	Running bool   `json:"is_running"`
+}
+
+type donutProxy struct {
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Settings    donutProxySettings `json:"proxy_settings"`
+	RotationURL string             `json:"rotation_url"`
+}
+
+type donutProxySettings struct {
+	Type     string `json:"proxy_type"`
+	Host     string `json:"host"`
+	Port     uint16 `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
 // fakeDonut follows the rules of Donut 0.38: unique proxy names, and no new
 // proxy for a running profile.
 type fakeDonut struct {
 	mu       sync.Mutex
-	profiles []donut.Profile
-	proxies  []donut.Proxy
+	profiles []donutProfile
+	proxies  []donutProxy
 	writes   int
 }
 
-func startDonut(t *testing.T, profiles []donut.Profile, proxies []donut.Proxy) (*fakeDonut, string) {
+func startDonut(t *testing.T, profiles []donutProfile, proxies []donutProxy) (*fakeDonut, string) {
 	t.Helper()
 	d := &fakeDonut{profiles: profiles, proxies: proxies}
 	mux := http.NewServeMux()
@@ -36,9 +58,9 @@ func startDonut(t *testing.T, profiles []donut.Profile, proxies []donut.Proxy) (
 	})
 	mux.HandleFunc("GET /v1/proxies", func(w http.ResponseWriter, _ *http.Request) { reply(w, d.proxies) })
 	mux.HandleFunc("POST /v1/proxies", func(w http.ResponseWriter, r *http.Request) {
-		var p donut.Proxy
+		var p donutProxy
 		json.NewDecoder(r.Body).Decode(&p)
-		if slices.ContainsFunc(d.proxies, func(o donut.Proxy) bool { return o.Name == p.Name }) {
+		if slices.ContainsFunc(d.proxies, func(o donutProxy) bool { return o.Name == p.Name }) {
 			http.Error(w, "already exists", http.StatusBadRequest)
 			return
 		}
@@ -48,7 +70,7 @@ func startDonut(t *testing.T, profiles []donut.Profile, proxies []donut.Proxy) (
 		reply(w, p)
 	})
 	mux.HandleFunc("PUT /v1/proxies/{id}", func(w http.ResponseWriter, r *http.Request) {
-		var p donut.Proxy
+		var p donutProxy
 		json.NewDecoder(r.Body).Decode(&p)
 		d.writes++
 		for i := range d.proxies {
@@ -94,7 +116,7 @@ func startDonut(t *testing.T, profiles []donut.Profile, proxies []donut.Proxy) (
 	return d, srv.URL
 }
 
-func (d *fakeDonut) proxyOf(t *testing.T, profile string) donut.Proxy {
+func (d *fakeDonut) proxyOf(t *testing.T, profile string) donutProxy {
 	t.Helper()
 	for _, p := range d.profiles {
 		if p.Name != profile {
@@ -106,7 +128,7 @@ func (d *fakeDonut) proxyOf(t *testing.T, profile string) donut.Proxy {
 			}
 		}
 	}
-	return donut.Proxy{}
+	return donutProxy{}
 }
 
 func startSessionGateway(t *testing.T) string {
@@ -126,15 +148,15 @@ func startSessionGateway(t *testing.T) string {
 }
 
 func TestSessionSyncDonut(t *testing.T) {
-	own := donut.Proxy{ID: "own", Name: "Rexy Shop 1", Settings: donut.ProxySettings{Type: "socks5", Host: "192.0.2.1", Port: 1080, Username: "country-fr-sid-mine"}}
-	gone := donut.Proxy{ID: "gone", Name: "Rexy Old", Settings: donut.ProxySettings{Username: "sid-donut_ffffffffffff"}}
-	d, donutURL := startDonut(t, []donut.Profile{
+	own := donutProxy{ID: "own", Name: "Rexy Shop 1", Settings: donutProxySettings{Type: "socks5", Host: "192.0.2.1", Port: 1080, Username: "country-fr-sid-mine"}}
+	gone := donutProxy{ID: "gone", Name: "Rexy Old", Settings: donutProxySettings{Username: "sid-donut_ffffffffffff"}}
+	d, donutURL := startDonut(t, []donutProfile{
 		{ID: "11111111-1111-4111-8111-111111111111", Name: "Shop 1"},
 		{ID: "22222222-2222-4222-8222-222222222222", Name: "Shop 2"},
 		{ID: "33333333-3333-4333-8333-333333333333", Name: "Own proxy", ProxyID: "own"},
 		{ID: "44444444-4444-4444-8444-444444444444", Name: "VPN", VPNID: "v"},
 		{ID: "55555555-5555-4555-8555-555555555555", Name: "Open", Running: true},
-	}, []donut.Proxy{own, gone})
+	}, []donutProxy{own, gone})
 	gateway := startSessionGateway(t)
 	t.Setenv(gatewayPasswordEnv, "secret")
 	t.Setenv(donutTokenEnv, "token")
@@ -189,7 +211,7 @@ func TestSessionSyncDonut(t *testing.T) {
 	}
 
 	// Donut copies the proxy along with a profile.
-	d.profiles = append(d.profiles, donut.Profile{ID: "66666666-6666-4666-8666-666666666666", Name: "Copy", ProxyID: first.ID})
+	d.profiles = append(d.profiles, donutProfile{ID: "66666666-6666-4666-8666-666666666666", Name: "Copy", ProxyID: first.ID})
 	if out, _ = sync("country-de-ttl-600"); status(out, "Copy") != "created" || d.proxyOf(t, "Copy").ID == first.ID {
 		t.Errorf("sync of a copy:\n%s", out)
 	}
@@ -199,7 +221,7 @@ func TestSessionSyncDonut(t *testing.T) {
 }
 
 func TestSessionSyncDonutFailures(t *testing.T) {
-	d, donutURL := startDonut(t, []donut.Profile{{ID: "1", Name: "Shop"}, {ID: "2", Name: "Started meanwhile"}}, nil)
+	d, donutURL := startDonut(t, []donutProfile{{ID: "1", Name: "Shop"}, {ID: "2", Name: "Started meanwhile"}}, nil)
 	gateway := startSessionGateway(t)
 	t.Setenv(gatewayPasswordEnv, "secret")
 	t.Setenv(donutTokenEnv, "token")
