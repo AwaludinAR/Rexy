@@ -123,6 +123,9 @@ and ` + providerEndpointEnv + `.`,
 				Password:        password,
 				Observer:        observer,
 				OnAccess:        onAccess,
+				OnAcceptError: func(err error) {
+					log.note("can't accept new clients: "+describeError(err), true)
+				},
 			})
 			ln, err := net.Listen("tcp", listen)
 			if err != nil {

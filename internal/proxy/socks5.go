@@ -110,7 +110,7 @@ func (s *Server) handleSOCKS5(ctx context.Context, client net.Conn, br *bufio.Re
 		access.Err = err
 		return
 	}
-	s.relay(client, br, up, access, label)
+	s.relay(ctx, client, br, up, access, label)
 }
 
 func acceptsSOCKS5Password(br *bufio.Reader) (bool, error) {
