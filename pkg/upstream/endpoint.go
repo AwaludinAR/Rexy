@@ -3,6 +3,8 @@ package upstream
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -23,17 +25,21 @@ var ErrInvalidSpec = errors.New("upstream: invalid spec")
 
 const (
 	HTTP   = "http"
+	HTTPS  = "https"
 	SOCKS5 = "socks5"
 )
 
 type Endpoint struct {
-	// Protocol is HTTP or SOCKS5. Empty means HTTP.
+	// Protocol is HTTP, HTTPS or SOCKS5. Empty means HTTP.
 	Protocol string
 	Addr     string
 	Password string
 
 	DialTimeout     time.Duration
 	ResponseTimeout time.Duration
+
+	// rootCAs lets tests trust their own server. Nil means the system's.
+	rootCAs *x509.CertPool
 }
 
 func (g *Endpoint) dialTimeout() time.Duration {
@@ -69,7 +75,7 @@ func (c *bufferedConn) CloseWrite() error {
 // username and no password it connects without a login.
 func (g *Endpoint) Dial(ctx context.Context, target, username string) (net.Conn, error) {
 	switch g.Protocol {
-	case "", HTTP:
+	case "", HTTP, HTTPS:
 		return g.dialHTTP(ctx, target, username)
 	case SOCKS5:
 		return g.dialSOCKS5(ctx, target, username)
@@ -83,6 +89,15 @@ func (g *Endpoint) dialHTTP(ctx context.Context, target, username string) (net.C
 	conn, err := d.DialContext(ctx, "tcp", g.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("upstream: dial gateway: %w", err)
+	}
+	if g.Protocol == HTTPS {
+		host, _, err := net.SplitHostPort(g.Addr)
+		if err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("upstream: gateway address: %w", err)
+		}
+		// The handshake runs on the first write, within the deadline below.
+		conn = tls.Client(conn, &tls.Config{ServerName: host, RootCAs: g.rootCAs})
 	}
 	conn.SetDeadline(time.Now().Add(g.responseTimeout()))
 	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })

@@ -2,10 +2,13 @@ package upstream
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -96,5 +99,43 @@ func TestDialAuthRejected(t *testing.T) {
 	_, err := g.Dial(context.Background(), "example.com:443", "u")
 	if !errors.Is(err, ErrAuthRejected) {
 		t.Fatalf("err = %v, want ErrAuthRejected", err)
+	}
+}
+
+func TestDialHTTPS(t *testing.T) {
+	gateway := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, password, _ := (&http.Request{Header: http.Header{"Authorization": r.Header["Proxy-Authorization"]}}).BasicAuth(); r.Method != http.MethodConnect || user != "country-us" || password != "s3cret" {
+			w.WriteHeader(http.StatusProxyAuthRequired)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		io.Copy(conn, rw)
+	}))
+	defer gateway.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(gateway.Certificate())
+	g := &Endpoint{Protocol: HTTPS, Addr: gateway.Listener.Addr().String(), Password: "s3cret", rootCAs: roots}
+	conn, err := g.Dial(context.Background(), "example.com:443", "country-us")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, "ping")
+	if err := conn.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if echo, err := io.ReadAll(conn); err != nil || string(echo) != "ping" {
+		t.Fatalf("echo = %q, %v", echo, err)
+	}
+
+	g.rootCAs = nil
+	if conn, err := g.Dial(context.Background(), "example.com:443", "country-us"); err == nil {
+		conn.Close()
+		t.Fatal("accepted a certificate nobody trusts")
 	}
 }
