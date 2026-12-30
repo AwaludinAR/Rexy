@@ -13,8 +13,6 @@ import (
 	"github.com/AwaludinAR/rexy/internal/store"
 )
 
-const providerPasswordEnv = "REXY_PROVIDER_PASSWORD"
-
 func newProviderCmd() *cobra.Command {
 	return newParentCmd("provider", "Manage upstream providers",
 		newProviderAddCmd(),

@@ -109,13 +109,7 @@ func addProvider(ctx context.Context, out io.Writer, st *store.Store, in provide
 		return err
 	}
 
-	if err := st.UpsertProvider(ctx, store.Provider{
-		Name:     in.Name,
-		Adapter:  in.Adapter,
-		Account:  in.Account,
-		Endpoint: in.Endpoint,
-		Password: in.Password,
-	}); err != nil {
+	if err := st.UpsertProvider(ctx, in.provider()); err != nil {
 		return err
 	}
 	if stored != nil {
@@ -125,19 +119,25 @@ func addProvider(ctx context.Context, out io.Writer, st *store.Store, in provide
 	if in.pooled() {
 		defer fmt.Fprintf(out, "next, add proxies with: rexy pool import %s <file>, or rexy pool source add %s <url>\n", in.Name, in.Name)
 	}
-	saved, err := st.DefaultProvider(ctx)
+	becameDefault, err := setFirstDefault(ctx, st, in.Name)
 	if err != nil {
 		return err
 	}
-	if saved != "" {
-		fmt.Fprintf(out, "provider %q added\n", in.Name)
+	if becameDefault {
+		fmt.Fprintf(out, "provider %q added and set as default\n", in.Name)
 		return nil
 	}
-	if err := st.SetDefaultProvider(ctx, in.Name); err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "provider %q added and set as default\n", in.Name)
+	fmt.Fprintf(out, "provider %q added\n", in.Name)
 	return nil
+}
+
+// setFirstDefault makes name the default only if none is saved yet.
+func setFirstDefault(ctx context.Context, st *store.Store, name string) (bool, error) {
+	saved, err := st.DefaultProvider(ctx)
+	if err != nil || saved != "" {
+		return false, err
+	}
+	return true, st.SetDefaultProvider(ctx, name)
 }
 
 // findProvider returns nil if the name is not taken.
@@ -152,6 +152,8 @@ func findProvider(ctx context.Context, st *store.Store, name string) (*store.Pro
 	return &p, nil
 }
 
+const providerUnchanged = "unchanged"
+
 func describeUpdate(old store.Provider, in providerInput) string {
 	var changed []string
 	for _, f := range []struct{ name, before, after string }{
@@ -165,7 +167,7 @@ func describeUpdate(old store.Provider, in providerInput) string {
 		}
 	}
 	if len(changed) == 0 {
-		return "unchanged"
+		return providerUnchanged
 	}
 	return "updated: " + strings.Join(changed, ", ")
 }

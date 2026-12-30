@@ -39,6 +39,18 @@ docker run --rm -it -v rexy:/data ghcr.io/awaludinar/rexy provider add
 docker run -d --name rexy -v rexy:/data -p 127.0.0.1:8080:8080 ghcr.io/awaludinar/rexy
 ```
 
+To set up the provider without a prompt, pass it in the
+[environment](#configuration) and skip the first command. This one takes the
+password from your shell's `REXY_PROVIDER_PASSWORD`:
+
+```sh
+docker run -d --name rexy -v rexy:/data -p 127.0.0.1:8080:8080 \
+  -e REXY_PROVIDER_ADAPTER=decodo \
+  -e REXY_PROVIDER_ACCOUNT=acme \
+  -e REXY_PROVIDER_PASSWORD \
+  ghcr.io/awaludinar/rexy
+```
+
 ## Quick start
 
 ```sh
@@ -131,7 +143,14 @@ Run `rexy <command> --help` for all commands and flags.
 | --- | --- | --- |
 | `REXY_HOME` | Data directory | `~/.rexy` |
 | `REXY_GATEWAY_PASSWORD` | Password clients must send | none |
-| `REXY_PROVIDER_PASSWORD` | Provider password for `rexy provider add` | none |
+| `REXY_PROVIDER_ADAPTER` | Adapter of the provider that `rexy serve` saves as `main` | none |
+| `REXY_PROVIDER_ACCOUNT` | Account of that provider | none |
+| `REXY_PROVIDER_PASSWORD` | Password of that provider, also used by `rexy provider add` | none |
+| `REXY_PROVIDER_ENDPOINT` | Endpoint of that provider, as `host:port` | set by the adapter |
+
+When `REXY_PROVIDER_ADAPTER` is set, `rexy serve` saves the `main` provider each
+time it starts, replacing changes made with `rexy provider add`. Other providers
+stay as they are.
 
 Provider credentials are stored unencrypted in the data directory.
 

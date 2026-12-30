@@ -27,6 +27,7 @@ func testStore(t *testing.T) *store.Store {
 	home := t.TempDir()
 	t.Setenv("REXY_HOME", home)
 	t.Setenv(providerPasswordEnv, "")
+	t.Setenv(providerAdapterEnv, "")
 	st, err := store.Open(filepath.Join(home, "rexy.db"))
 	if err != nil {
 		t.Fatal(err)

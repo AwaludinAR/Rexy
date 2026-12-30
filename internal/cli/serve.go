@@ -39,7 +39,12 @@ method, target, provider and duration, then the bytes sent and received, or the
 error if it failed. URL paths and queries are never logged.
 
 For static providers, rexy also fetches their sources again every 3 hours and
-keeps checking proxies in the background, so that about 50 live ones are ready.`,
+keeps checking proxies in the background, so that about 50 live ones are ready.
+
+If ` + providerAdapterEnv + ` is set, rexy saves the provider "` + envProviderName + `" from the
+environment each time it starts, replacing its old values. The account, password
+and endpoint come from ` + providerAccountEnv + `, ` + providerPasswordEnv + `
+and ` + providerEndpointEnv + `.`,
 		Example: `  rexy serve
   rexy serve --listen 127.0.0.1:8899 --capture`,
 		Args: cobra.NoArgs,
@@ -57,12 +62,19 @@ keeps checking proxies in the background, so that about 50 live ones are ready.`
 			}
 			defer st.Close()
 
+			envChange, err := saveEnvProvider(ctx, st)
+			if err != nil {
+				return err
+			}
+			if envChange != "" && !quiet {
+				fmt.Fprintln(cmd.ErrOrStderr(), envChange)
+			}
 			providers, err := st.Providers(ctx)
 			if err != nil {
 				return err
 			}
 			if len(providers) == 0 {
-				return errNoProviders
+				return fmt.Errorf("%w, or set %s", errNoProviders, providerAdapterEnv)
 			}
 			dialers := make(map[string]proxy.Dialer, len(providers))
 			for _, p := range providers {

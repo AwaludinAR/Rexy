@@ -21,6 +21,16 @@ type providerInput struct {
 	Password string
 }
 
+func (v *providerInput) provider() store.Provider {
+	return store.Provider{
+		Name:     v.Name,
+		Adapter:  v.Adapter,
+		Account:  v.Account,
+		Endpoint: v.Endpoint,
+		Password: v.Password,
+	}
+}
+
 // inherit fills the gaps from the stored provider, unless the adapter changes:
 // the old values belong to a different kind of provider.
 func (v *providerInput) inherit(stored *store.Provider) {
